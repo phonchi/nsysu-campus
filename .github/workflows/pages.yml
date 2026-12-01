@@ -37,6 +37,19 @@ jobs:
         run: npm ci
       - name: Build project site
         run: npm run build -- --base=/nsysu-campus/
+      - name: Drop build evidence the game never fetches
+        # Vite copies public/ verbatim. Keep the 14 walkthrough files the runtime reads
+        # (src/walk-nav.ts, src/walk/runtime.ts, src/walk/minimap.ts); drop bake/alignment
+        # evidence, Blender sources and asset-overview renders (~25 MB of the upload).
+        run: |
+          cd dist
+          find data/walkthrough -maxdepth 1 -type f ! \( -name index.json -o -name '[A-Z][A-Z].json' \
+            -o -name access-plan.json -o -name campus-structure.json -o -name outdoor-graph.json \
+            -o -name navmesh-runtime.json -o -name navmesh.bin \) -print -delete
+          rm -fv models/campus/*.blend models/walk/*.blend models/campus/assets-overview.png \
+            models/walk/asset-overview.png data/asset-integrity.json
+          test "$(find data/walkthrough -maxdepth 1 -type f | wc -l)" -eq 14
+          cd .. && python3 -B tools/minify_dist_json.py dist && du -sh dist
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
       - name: Upload site
