@@ -50,6 +50,9 @@ export class CampusLod {
  private readonly cores=new Map<string,StairCore[]>();
  /** One pre-merged exterior per building, shown while every storey of it is in shell mode (v4 draw budget). */
  private readonly merged=new Map<string,{group:T.Group;views:FloorView[]}>();
+ /** Lift cars stay unmerged (they move), ~50 draw calls per building. Inside a whole-building
+  * shell they cannot be seen, so they are hidden with the merged exterior (yt-opt batch 2). */
+ private readonly lifts=new Map<string,T.Object3D[]>();
  constructor(private readonly world:WalkWorld,structure?:CampusStructure) {
   for(const [id,list] of Object.entries(structure?.stairCores??{}))this.cores.set(id,list);
   this.geometries.add(this.boxGeometry);
@@ -63,6 +66,10 @@ export class CampusLod {
   });
   for(const group of stairGroups){
    let parent:T.Object3D|null=group.parent;
+   if(group.name.startsWith('Lift ')){
+    let owner:T.Object3D|null=group.parent;while(owner&&!world.frames.has(owner.name))owner=owner.parent;
+    if(owner){if(!this.lifts.has(owner.name))this.lifts.set(owner.name,[]);this.lifts.get(owner.name)!.push(group);}
+   }
    while(parent&&!world.frames.has(parent.name))parent=parent.parent;
    if(!parent)continue;
    const clones=new Map<T.Material,T.Material>();
@@ -230,10 +237,10 @@ export class CampusLod {
    if(selected&&detail)for(const mesh of view.revealMeshes)this.hideTemporarily(mesh);
   }
   // A building entirely in shell mode draws its merged exterior instead of one shell per storey.
-  for(const {group,views} of this.merged.values()){
+  for(const [id,{group,views}] of this.merged){
    const all=views.every(v=>v.shell.visible||!v.originalVisible)&&views.some(v=>v.shell.visible);
    group.visible=all;
-   if(all)for(const v of views)v.shell.visible=false;
+   if(all){for(const v of views)v.shell.visible=false;for(const lift of this.lifts.get(id)??[])this.hideTemporarily(lift);}
   }
  }
 
@@ -258,6 +265,6 @@ export class CampusLod {
   for(const geometry of this.geometries)geometry.dispose();
   for(const material of this.materials.values())material.dispose();
   for(const texture of this.textures)texture.dispose();
-  this.views.length=0;this.movedArt.length=0;this.groundMeshes.length=0;this.inverseFrames.clear();this.geometries.clear();this.materials.clear();
+  this.lifts.clear();this.views.length=0;this.movedArt.length=0;this.groundMeshes.length=0;this.inverseFrames.clear();this.geometries.clear();this.materials.clear();
  }
 }
