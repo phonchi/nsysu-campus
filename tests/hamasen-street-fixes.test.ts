@@ -32,7 +32,7 @@ const where = (p: StreetProp) => `${p.kind} ${p.x.toFixed(1)},${p.z.toFixed(1)}`
 
 describe('哈瑪星 sightlines', () => {
   it('keeps the line from every card landing (and the camera behind it) to its subject free of tall props', () => {
-    expect(pois).toHaveLength(22);
+    expect(pois).toHaveLength(34);
     for (const b of pois) {
       const s = b.poi!.position, [vx, , vz] = b.poi!.approach, l = Math.hypot(vx - s[0], vz - s[1]);
       const camera: Point2 = [vx + (vx - s[0]) / l * 5, vz + (vz - s[1]) / l * 5];
