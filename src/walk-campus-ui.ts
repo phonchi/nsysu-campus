@@ -99,7 +99,7 @@ export class CampusUi {
  private readonly dummy=new T.Object3D();private lastAvoid=-1e9;private avoid:DOMRect[]=[];
  update(camera:T.PerspectiveCamera,overview:boolean,foot:T.Vector3,time:number){
   if(!overview)this.labels.setFocused(undefined);
-  if(time-this.lastAvoid>500){this.lastAvoid=time;this.avoid=[...this.host.querySelectorAll<HTMLElement>('.walk-topbar,.walk-location,.walk-floor-label,.walk-minimap,.walk-actions,.walk-stories,.walk-card:not([hidden]),.walk-welcome:not([hidden])')].filter(e=>e.offsetParent).map(e=>e.getBoundingClientRect());}
+  if(time-this.lastAvoid>500){this.lastAvoid=time;this.avoid=[...this.host.querySelectorAll<HTMLElement>('.walk-topbar,.walk-location,.walk-v12-status:not([hidden]),.q-hint:not([hidden]),.walk-floor-label,.walk-minimap,.walk-actions,.walk-stories,.walk-card:not([hidden]),.walk-welcome:not([hidden])')].filter(e=>e.offsetParent).map(e=>e.getBoundingClientRect());}
   this.labels.update(camera,innerWidth,innerHeight,overview,this.avoid);
   this.nearStory=undefined;
   this.info.stories.forEach((s,i)=>{const p=this.storyPos[i],found=this.collected.has(s.id);this.dummy.position.set(p.x,p.y+Math.sin(time*.002+i)*.18,p.z);this.dummy.rotation.set(0,time*.0012+i,0);const k=found?.55:1;this.dummy.scale.set(k,k*1.4,k);this.dummy.updateMatrix();this.markers.setMatrixAt(i,this.dummy.matrix);

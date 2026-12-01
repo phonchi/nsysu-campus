@@ -9,6 +9,21 @@ export interface CampusLabel {
 export function prioritizeCampusLabels<T extends {l:CampusLabel;d:number}>(candidates:readonly T[],focused?:string):T[]{return [...candidates].sort((a,b)=>Number(b.l.id===focused)-Number(a.l.id===focused)||a.l.priority-b.l.priority||a.d-b.d);}
 const safe=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 
+export type LabelBox={x0:number;y0:number;x1:number;y1:number};
+const labelBox=(left:number,top:number,w:number,h:number):LabelBox=>({x0:left-4,y0:top-4,x1:left+w+4,y1:top+h+4});
+const overlaps=(a:LabelBox,b:LabelBox)=>!(a.x1<b.x0||a.x0>b.x1||a.y1<b.y0||a.y0>b.y1);
+/** Top edge for a w×h label whose natural top is `top`, or undefined when it cannot be shown. `placed` starts
+ * with the `hud` HUD rectangles, then the labels already shown. Under a HUD element the label drops just below
+ * it (up to 4 times) instead of vanishing; another label in the way still wins (priority order), and the label
+ * must keep 40 px clear of the bottom edge. */
+export function placeLabel(left:number,top:number,w:number,h:number,placed:readonly LabelBox[],hud:number,height:number):number|undefined{
+ let box=labelBox(left,top,w,h),blocker=placed.findIndex(p=>overlaps(box,p));
+ for(let tries=0;blocker>=0&&blocker<hud&&tries<4;tries++){
+  top=placed[blocker].y1+8;box=labelBox(left,top,w,h);
+  blocker=top+h>height-40?placed.length:placed.findIndex(p=>overlaps(box,p));
+ }
+ return blocker>=0?undefined:top;
+}
 export class LabelLayer {
  readonly root:HTMLDivElement;
  private readonly nodes=new Map<string,HTMLButtonElement>();
@@ -40,7 +55,8 @@ export class LabelLayer {
    if(this.ray.intersectObjects(this.occluders,true).some(h=>{for(let o:T.Object3D|null=h.object;o;o=o.parent)if(!o.visible)return false;return true;}))this.occluded.add(l.id);}
  }
  update(camera:T.PerspectiveCamera,width:number,height:number,overview:boolean,avoid:DOMRect[]=[],now=performance.now()){
-  const max=overview?(width<700?8:14):(width<700?3:5),limit=overview?2600:140,placed:{x0:number;y0:number;x1:number;y1:number}[]=avoid.map(r=>({x0:r.left,y0:r.top,x1:r.right,y1:r.bottom}));
+  const max=overview?(width<700?8:14):(width<700?3:5),limit=overview?2600:140,placed:LabelBox[]=avoid.map(r=>({x0:r.left,y0:r.top,x1:r.right,y1:r.bottom}));
+  const hud=placed.length;
   const order=prioritizeCampusLabels(this.labels.map(l=>({l,d:camera.position.distanceTo(l.position)})).filter(({l,d})=>d<(overview?l.overviewDistance??limit:l.distance??limit*.6)),this.focused);
   if(overview)this.occluded.clear();else if(now-this.lastOcclusion>150){this.lastOcclusion=now;this.refreshOcclusion(camera,order.slice(0,10).map(o=>o.l));}
   const shown=new Set<string>();
@@ -52,10 +68,10 @@ export class LabelLayer {
    const node=this.nodes.get(l.id)!,size=this.sizes.get(l.id),w=size?.width??Math.max(l.name.length*15,(l.sub?.length??0)*13)+28,h=size?.height??(l.sub?51:35);
    if(w>width-8)continue;
    const left=T.MathUtils.clamp(x-w/2,4,width-w-4);
-   const box={x0:left-4,y0:y-h-4,x1:left+w+4,y1:y+4};
-   if(placed.some(p=>!(box.x1<p.x0||box.x0>p.x1||box.y1<p.y0||box.y0>p.y1)))continue;
-   placed.push(box);shown.add(l.id);
-   const transform=`translate(${Math.round(left)}px,${Math.round(y-h)}px)`;
+   const top=placeLabel(left,y-h,w,h,placed,hud,height);
+   if(top===undefined)continue;
+   placed.push(labelBox(left,top,w,h));shown.add(l.id);
+   const transform=`translate(${Math.round(left)}px,${Math.round(top)}px)`;
    const opacity=overview?T.MathUtils.clamp(1.15-d/limit,.6,1).toFixed(2):'1';
    if(node.style.transform!==transform)node.style.transform=transform;
    if(node.style.opacity!==opacity)node.style.opacity=opacity;
