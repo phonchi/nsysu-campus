@@ -49,6 +49,10 @@ export interface RigFrame {
 
 /** Third-person follow camera with a damped pivot, a collision-safe arm and a hard lock.
  * Every automatic turn shares mode, lock, posture and recent-manual-input guards. */
+/** Portrait phones: 58° vertical is only ~28° across at 412×915, so widen toward 72° as the screen
+ * narrows (yt-opt batch 1). 0 for landscape. */
+export function portraitFovBoost(aspect: number): number { return MathUtils.clamp((.75 - aspect) / .3, 0, 1) * 14; }
+
 export class CameraRig {
   seated = false;
   private seatedHeading?:number;
@@ -89,6 +93,17 @@ export class CameraRig {
   private pivot = new Vector3();
   private placed = false;
   private fov = 58;
+  /** Touch device (coarse pointer or a real touch seen): only these get the portrait widening. */
+  touch = false;
+  /** Resting vertical FOV for the current screen: 58°, widened toward 72° on a portrait phone. */
+  baseFov(aspect = this.camera.aspect): number { return 58 + (this.touch ? portraitFovBoost(aspect) : 0); }
+  private appliedBase = 58;
+  /** Re-base the FOV at once after a resize/rotation, also in modes that bypass update() (photo, lift, bus,
+   * overview). Only the orientation part changes: a running bonus already applied is kept. */
+  settleFov(): void {
+    const base = this.baseFov();this.fov += base - this.appliedBase;this.appliedBase = base;
+    if (Math.abs(this.camera.fov - this.fov) > .01) { this.camera.fov = this.fov; this.camera.updateProjectionMatrix(); }
+  }
   private readonly look = new Vector3();
   private readonly want = new Vector3();
   private readonly anchor = new Vector3();
@@ -162,7 +177,8 @@ export class CameraRig {
       }
     }
     this.look.set(-Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), -Math.cos(this.yaw) * Math.cos(this.pitch));
-    const targetFov = f.running && f.moving && !this.firstPerson ? 64 : 58;
+    this.appliedBase = this.baseFov(cam.aspect);
+    const targetFov = this.appliedBase + (f.running && f.moving && !this.firstPerson ? 6 : 0);
     this.fov += (targetFov - this.fov) * damp(4, dt);
     if (Math.abs(cam.fov - this.fov) > .01) { cam.fov = this.fov; cam.updateProjectionMatrix(); }
     if (this.firstPerson) {

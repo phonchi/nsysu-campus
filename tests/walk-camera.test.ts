@@ -176,4 +176,22 @@ describe('v11 camera mode and intent contract',()=>{
   expect(runtime).toContain("if(!cameraBlocked()&&rig.faceRoute(arrivalId==='tunnel-east'");
   expect(hudTemplate(x=>x,'/').match(/data-action="camera"/g)).toHaveLength(2);
  });
+ it('widens the vertical field of view on portrait touch phones only, and settles it on rotation',()=>{
+  const settle=(aspect:number,touch:boolean)=>{const cam=new PerspectiveCamera(58,aspect),rig=new CameraRig(cam,(a,b)=>a.distanceTo(b)),foot=new Vector3();
+   rig.touch=touch;rig.snap(foot);for(let i=0;i<600;i++)rig.update(DT,{foot,running:false,moving:false});return {cam,rig};};
+  const hfov=(c:PerspectiveCamera)=>2*Math.atan(Math.tan(c.fov*Math.PI/360)*c.aspect)*180/Math.PI;
+  expect(settle(16/9,true).cam.fov).toBeCloseTo(58,1);expect(settle(915/412,true).cam.fov).toBeCloseTo(58,1);
+  // A portrait desktop window (no touch) keeps the desktop view.
+  expect(settle(600/1000,false).cam.fov).toBeCloseTo(58,1);
+  const {cam:phone,rig}=settle(412/915,true);expect(phone.fov).toBeGreaterThan(70);expect(phone.fov).toBeLessThanOrEqual(72.01);
+  expect(hfov(phone)).toBeGreaterThan(35);
+  // Rotating while a mode bypasses update() (photo, lift, bus): settleFov re-bases at once, in either order.
+  phone.aspect=915/412;rig.settleFov();expect(phone.fov).toBeCloseTo(58,5);
+  phone.aspect=412/915;rig.settleFov();expect(phone.fov).toBeCloseTo(rig.baseFov(),5);
+ });
+ it('keeps the running bonus when the window is resized mid-run',()=>{
+  const cam=new PerspectiveCamera(58,1.6),rig=new CameraRig(cam,(a,b)=>a.distanceTo(b)),foot=new Vector3(),dir=new Vector3(0,0,-1);
+  rig.snap(foot);for(let i=0;i<600;i++){foot.addScaledVector(dir,6*DT);rig.update(DT,{foot,running:true,moving:true});}
+  expect(cam.fov).toBeCloseTo(64,1);cam.aspect=1.7;rig.settleFov();expect(cam.fov).toBeCloseTo(64,1);
+ });
 });

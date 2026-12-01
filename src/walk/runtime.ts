@@ -275,7 +275,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   sun.shadow.bias = -.0001; sun.shadow.normalBias = .12; scene.add(sun, sun.target);
   const sky = new CampusSky(scene, sun, renderer);
   // Night fill that travels with the player so characters never turn into silhouettes after dark.
-  const fill = new T.PointLight('#d8e2ff', 0, 9, 1.4); // cool moonlit fill (art-direction-v4 §2.2) scene.add(fill);
+  const fill = new T.PointLight('#d8e2ff', 0, 9, 1.4); scene.add(fill); // cool moonlit fill (art-direction-v4 §2.2)
   let post = TIERS[tier].post ? new PostPipeline(renderer, TIERS[tier].samples) : undefined;
   /** Tier changes touch DPR, post chain, bloom, shadows and outline reach together. */
   let tufts: GrassTufts | undefined, clouds: T.InstancedMesh | undefined;
@@ -463,6 +463,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
 
   // ---- camera & modes --------------------------------------------------------------------
   const rig = new CameraRig(camera, (a, b, r) => physics.sweep(a, b, r));
+  rig.touch = coarse; rig.settleFov();
   rig.yaw = -Math.PI / 2; rig.snap(physics.position);
   let walking = false, overview = true, inspectedBuilding = 'SC';
   const buildingSelect = get<HTMLSelectElement>('[data-building]'), floorSelect = get<HTMLSelectElement>('[data-floor]');
@@ -853,7 +854,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   startupJobs.push(v12.load());
   input.mode='menu';
   renderer.domElement.addEventListener('click', () => { if (rig.firstPerson && !overview && !coarse && !document.pointerLockElement && !cameraBlocked()) void renderer.domElement.requestPointerLock?.()?.catch(()=>{}); });
-  host.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') host.classList.add('has-touch'); });
+  host.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') { host.classList.add('has-touch'); if (!rig.touch) { rig.touch = true; rig.settleFov(); } } });
   if (coarse) {
     get('.walk-help').textContent = '左搖桿移動 · 右側拖曳轉頭 · 按鈕奔跑／互動／手勢／跳躍';
     // Phone players read touch controls first; the key tables stay below for keyboards on tablets.
@@ -939,7 +940,8 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   }, {ground:(x,z)=>physics.supportAt(x,z,terrainRef?.heightAt(x,z)??0)??terrainRef?.heightAt(x,z)??-.055,placements:uiPlacements,anchors:landmarkAnchors}) : undefined;
   refreshLandmarkUi = () => campusUi?.updateLandmarkAnchors(landmarkAnchors);
   refreshLandmarkUi();
-  const resize = () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); applyTier(tier); };
+  // Rotation re-bases the FOV even in modes that bypass the walking rig (photo, lift, bus, overview).
+  const resize = () => { camera.aspect = innerWidth / innerHeight; rig.settleFov(); camera.updateProjectionMatrix(); applyTier(tier); };
   window.addEventListener('resize', resize);
 
   // ---- HUD refresh (7 Hz) ----------------------------------------------------------------
@@ -2120,7 +2122,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     sky.update(dt, overview ? orbit.target : physics.position, overview);
     if (sound.enabled) { sound.setMood(sky.preset); sound.duck(!!director?.ui.dialogueOpen); }
     fill.position.set(physics.position.x, physics.position.y + 2.6, physics.position.z);
-    fill.intensity += ((sky.preset === 'night' ? 6 : sky.preset === 'sunset' ? 1.2 : 0) - fill.intensity) * Math.min(1, dt * 2);
+    fill.intensity += ((sky.preset === 'night' ? 4 : sky.preset === 'sunset' ? 1.2 : 0) - fill.intensity) * Math.min(1, dt * 2);
     animateCampus(world, time);
     campusUi?.update(camera, overview, physics.position, time);
     const look = lerpLook(POST_LOOKS[sky.fromPreset], POST_LOOKS[sky.preset], sky.progress);
@@ -2129,7 +2131,9 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     photo.afterRender();
   }
 
-  applyTier(tier);
+  // Sync camera aspect/FOV with the current window too: a rotation while the scene loaded fired before
+  // the resize listener existed (yt-opt batch 1 review).
+  resize();
   host.classList.add('is-overview'); orbit.enabled = true;
   camera.position.set(-560, 260, 330); orbit.target.set(-40, 0, 20); orbit.update();
   get('[data-action=walk]').classList.remove('is-active'); get('[data-action=overview]').classList.add('is-active');

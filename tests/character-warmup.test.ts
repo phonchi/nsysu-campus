@@ -2,7 +2,7 @@ import {configureCharacterCoverage} from '../src/render/character-surface';
 import {expect,it,vi} from 'vitest';
 import {readFileSync} from 'node:fs';
 import * as T from 'three';
-import {characterWarmupModelIds,prepareCharacterWarmup,NpcManager,type StoryZones} from '../src/world/npc';
+import {characterWarmupModelIds,prepareCharacterWarmup,cloneCharacterMaterial,NpcManager,type StoryZones} from '../src/world/npc';
 import {modelFor} from '../src/walk/player-look';
 import {toonify,RAMP} from '../src/render/toon';
 import type {NpcData} from '../src/story/talk';
@@ -53,15 +53,12 @@ it('samples the actual skinned, fog/map/gradient-map material families and their
       expect(original.transparent,id).toBe(false);expect(mesh.skeleton,id).not.toBe(body(sources.get(id)!).skeleton);
     }
   }
+  // Recoloured NPCs keep the source toon program (cloneCharacterMaterial), so no separate variant is sampled.
+  expect(samples.variants.every(v=>v.shader==='source')).toBe(true);
   for(const id of new Set(data.npcs.filter(n=>n.look).map(n=>n.model))){
-    const variants=samples.group.children.filter(o=>o.userData.characterWarmup.model===id&&o.userData.characterWarmup.shader==='npc-recolored');
-    expect(variants.map(o=>o.userData.characterWarmup.transparent).sort(),id).toEqual([false,true]);
-    for(const object of variants){
-      const material=body(object).material as T.MeshToonMaterial,original=body(sources.get(id)!).material as T.Material;
-      // Match the existing recoloring clone, which currently does not copy the custom toon hooks.
-      expect(material.customProgramCacheKey()).toBe(original.clone().customProgramCacheKey()+'|character-coverage-v1');
-      expect(material.gradientMap).toBe(RAMP);expect(material.map).toBeDefined();
-    }
+    const original=body(sources.get(id)!).material as T.MeshToonMaterial,copy=cloneCharacterMaterial(original);
+    expect(copy).not.toBe(original);expect(copy.customProgramCacheKey(),id).toBe(original.customProgramCacheKey());
+    expect(copy.onBeforeCompile,id).toBe(original.onBeforeCompile);copy.dispose();
   }
   samples.dispose();
 });

@@ -84,7 +84,14 @@ export function characterWarmupModelIds(zones:StoryZones,data?:Pick<NpcData,'npc
     ...(data?.npcs??[]).map(n=>n.model),...(data?.ambient?.hamasen??[]).map(n=>n.model),modelFor('m'),modelFor('f'),'monkey',
   ])].sort();
 }
-export interface CharacterWarmupVariant {model:string;shader:'source'|'npc-recolored';transparent:boolean}
+export interface CharacterWarmupVariant {model:string;shader:'source';transparent:boolean}
+/** Material clone for a recoloured NPC that keeps the shared toon patch (cool shadow band, rim light).
+ * The hooks are stateless (shared uniforms), so the clone compiles to the source's program. */
+export function cloneCharacterMaterial<M extends T.Material>(original:M):M {
+  const material=original.clone() as M;
+  material.onBeforeCompile=original.onBeforeCompile;material.customProgramCacheKey=original.customProgramCacheKey;
+  return material;
+}
 /** Temporary skinned objects are removed after drawing; only their material references survive.
  * Disposing those materials immediately would evict any program used only by a future character. */
 export class CharacterWarmupSamples {
@@ -96,8 +103,10 @@ export class CharacterWarmupSamples {
   private skeletons=new Set<T.Skeleton>();
   constructor(){this.group.name='Character shader warmup';this.group.visible=false;}
   get retainedMaterialCount(){return this.materials.size;}
-  add(model:string,source:T.Object3D,recolored:boolean) {
-    for(const shader of (recolored?['source','npc-recolored']:['source']) as CharacterWarmupVariant['shader'][])for(const transparent of [false,true]){
+  /** Recoloured NPCs share the source program (cloneCharacterMaterial), so one shader family per model suffices. */
+  add(model:string,source:T.Object3D) {
+    const shader='source' as const;
+    for(const transparent of [false,true]){
       const copy=cloneSkinned(source),variant={model,shader,transparent};
       copy.name=`Warmup ${model} ${shader} ${transparent?'fade':'opaque'}`;copy.userData.characterWarmup=variant;
       // Faded characters hide their hulls, so only the opaque variant needs an outline program.
@@ -108,10 +117,7 @@ export class CharacterWarmupSamples {
         if(!(object instanceof T.Mesh))return;
         const clone=(original:T.Material)=>{
           let material=clones.get(original);if(material)return material;
-          material=original.clone();
-          // Npc.spawn's recoloring clone currently has the default shader hooks. The raw source,
-          // player, encounter and outline paths preserve their custom toon/outline patches.
-          if(shader==='source'||object.userData.outlineHull){material.onBeforeCompile=original.onBeforeCompile;material.customProgramCacheKey=original.customProgramCacheKey;}
+          material=cloneCharacterMaterial(original);
           material.transparent=original.transparent||transparent;
           material.opacity=original.opacity*(transparent?.5:1);material.depthWrite=original.depthWrite&&!transparent;
           if(!object.userData.outlineHull){configureCharacterCoverage(material);characterBodyStencil(material);object.renderOrder=CHARACTER_BODY_ORDER;}
@@ -135,9 +141,8 @@ export class CharacterWarmupSamples {
  * Palette recoloring changes texture pixels, not map/UV/fog/gradientMap/skinning shader defines. */
 export async function prepareCharacterWarmup(zones:StoryZones,data:Pick<NpcData,'npcs'|'ambient'>|undefined,load:(model:string)=>Promise<T.Object3D>) {
   const samples=new CharacterWarmupSamples();
-  const recolored=new Set([...(data?.npcs??[]),...(data?.ambient?.hamasen??[])].filter(n=>n.look).map(n=>n.model));
   await Promise.all(characterWarmupModelIds(zones,data).map(async model=>{
-    try {samples.add(model,await load(model),recolored.has(model));}catch{samples.failedModels.push(model);}
+    try {samples.add(model,await load(model));}catch{samples.failedModels.push(model);}
   }));
   samples.modelIds.sort();samples.failedModels.sort();return samples;
 }
@@ -475,7 +480,7 @@ export class NpcManager {
     if (this.disposed) throw new Error('npc manager disposed');
     const copy = cloneSkinned(src.scene);
     const owned: T.Material[] = [];
-    if (look) { copy.traverse(o => { if (o instanceof T.Mesh) { o.material = (o.material as T.Material).clone(); owned.push(o.material); } }); recolor(copy, look); }
+    if (look) { copy.traverse(o => { if (o instanceof T.Mesh) { o.material = cloneCharacterMaterial(o.material as T.Material); owned.push(o.material); } }); recolor(copy, look); }
     addOutlines(copy, 'character');
     const npc = new Npc(id, copy, src.animations);
     npc.owned = owned;npc.monkey=model==='monkey';
