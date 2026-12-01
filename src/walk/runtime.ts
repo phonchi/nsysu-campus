@@ -4,7 +4,7 @@ import {inside as insideWater} from './v12-geometry';
 import {V12Runtime} from './v12-runtime';
 import {prepareV12Terrain,buildV12Surfaces} from '../world/v12-surfaces';
 import { GestureMenu } from './gestures';
-import { searchDestinations } from './search';
+import { searchDestinations, isRestroomSearch } from './search';
 import { LiftPassenger, insideLift, liftDoorOccupied, liftObstacles, syncLift } from './lift-world';
 import type { WorldLift } from '../walk-world';
 import {seatApproach,withinSeatApproach,type Seat} from '../world/seats';
@@ -470,6 +470,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
 
   function chooseMode(isOverview: boolean, campusBuilding = false) {
     if(sceneLoading)return;
+    if(isOverview)navIntent = undefined; // looking around in overview: do not yank the player back when the navmesh lands
     overview = isOverview; walking = true;
     host.classList.toggle('is-overview', isOverview); get('.walk-welcome').hidden = true;
     orbit.enabled = isOverview;
@@ -533,9 +534,31 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   const routeLine = new T.Group(); scene.add(routeLine);
   let navigation: { findPath: (a: T.Vector3, b: T.Vector3) => T.Vector3[]; dispose: () => void } | undefined;
   let navigationError = '導航網格載入中';
-  void import('../walk-nav').then(m => m.loadWalkNavigation(base, 'campus-science-engineering-v2', terrainRef?.surfaceVersion)).then(n => {
-    if (!alive) { n.dispose(); return; } navigation = n; navigationError = '';
-  }).catch(e => { navigationError = '自動帶路暫時未就緒；仍可自由探索。'; console.warn('walk nav', String(e)); });
+  // The navmesh (28.7 MB, 10 MB gzip) loads in the background and on a slow link is ready well after the
+  // loading cover. A classroom (goTo) or cross-tunnel place (walkOutdoor) picked meanwhile is kept and run
+  // once it is ready; any newer route request replaces it. A failed load is retried by the next such pick.
+  let navigationStarted = false, navigationFailed = false, navIntent: (() => void) | undefined;
+  const startNavigation = () => {
+    if (navigationStarted || !alive) return; navigationStarted = true; navigationFailed = false; navigationError = '導航網格載入中';
+    void import('../walk-nav').then(m => m.loadWalkNavigation(base, 'campus-science-engineering-v2', terrainRef?.surfaceVersion)).then(n => {
+      if (!alive) { n.dispose(); return; } navigation = n; navigationError = '';
+      refreshRestroomSearch();
+      const wanted = navIntent; navIntent = undefined; wanted?.();
+    }).catch(e => {
+      navigationStarted = false; navigationFailed = true; navigationError = '自動帶路暫時未就緒；仍可自由探索。';
+      if (navIntent) { navIntent = undefined; say(navigationError, 5000); }
+      refreshRestroomSearch();
+      console.warn('walk nav', String(e));
+    });
+  };
+  startNavigation();
+  /** Restroom search ranks by route length: redraw a restroom query still on screen when the navmesh settles. */
+  const refreshRestroomSearch = () => { if (isRestroomSearch(normQuery(searchInput.value)) && searchInput.offsetParent && !get('.walk-results').hidden) searchInput.dispatchEvent(new Event('input')); };
+  /** Only when the navmesh is missing: stop the current walk and keep this request until it is ready. */
+  const waitForNavigation = (retry: () => void, message: string) => {
+    if (navigation) return false;
+    clearAuto(); navIntent = retry; startNavigation(); say(message, 5000); return true;
+  };
   let guideOverride: GuideOverride | undefined, pocketAt = 0;
   const tipsFrom = performance.now() + 25000;
   let autoPath: T.Vector3[] = [], pathIndex = 0, autoDestination: WalkDestination | undefined, pendingDestination: WalkDestination | undefined;
@@ -548,7 +571,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   function clearRoute() { disposeTree(routeLine); routeLine.clear(); }
   function clearAuto(manual = false) {
     const was = autoPath.length > 0;
-    autoPath = []; autoDestination = undefined; pendingDestination = undefined; autoTarget = undefined; clearRoute();
+    autoPath = []; autoDestination = undefined; pendingDestination = undefined; autoTarget = undefined; navIntent = undefined; clearRoute();
     if (manual) autoFollow = false;
     if (manual && was) say('已暫停帶路，可自由探索。', 2500);
   }
@@ -572,6 +595,8 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     const goal = anchor==='tunnel-east' ? tunnel?.east : anchor==='tunnel-west' ? tunnel?.west
       : routes?.anchor(anchor) ?? (point ? new T.Vector3(...point) : npcs?.anchorPoint(anchor));
     const p = goal ? planRoute(goal) : [];
+    // Cross-tunnel routes need the navmesh, which may still be downloading: walk there once it is ready.
+    if (!p.length && goal && crossesHamasenHandoff(physics.position, goal, hamasenEast) && waitForNavigation(() => walkOutdoor(anchor), '跨隧道路線需要導航資料，準備好會自動帶你走。')) return;
     if (!p.length) { say('找不到通往這裡的步道；請從地圖查看位置。', 5000); return; }
     clearAuto(); autoPath = p; pathIndex = 0; replans = 0; progressTime = performance.now(); progressPosition.copy(physics.position);
     autoDestination = { id: anchor, label: v12?.anchorLabel(anchor) ?? routes?.label(anchor) ?? anchor, position: p[p.length - 1].toArray() as [number, number, number], buildingId: anchor, floorId: 'outdoor' } as WalkDestination;
@@ -582,7 +607,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     routes?.avoid.splice(0);
     get('.walk-results').hidden = true; get<HTMLInputElement>('.walk-search input').blur(); clearAuto();
     if (!routesValidated) { say('場景碰撞與步道仍在準備，請稍候再開始帶路。'); return; }
-    if (!navigation) { say(navigationError || '導航資料尚未就緒'); return; }
+    if (waitForNavigation(() => goTo(destination), '室內導航準備中，好了會自動帶你走過去。')) return;
     if (!physics.onGround) { pendingDestination = destination; chooseMode(false); say('落地後開始帶路。'); return; }
     const p = planRoute(new T.Vector3(...destination.position));
     if (!p.length) { say('找不到通往這裡的路線；請先走到道路上，或按「回到起點」再試。', 7000); return; }
@@ -872,13 +897,14 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   })}).matches;
   const normQuery=(s:string)=>s.normalize('NFKC').toUpperCase().replace(/\s/g,'').replace(/露易莎/g,'路易莎').replace(/山海婁/g,'山海樓');
   const placeMatches=(term:string)=>(routes?.anchorIds ?? []).filter(id => normQuery(routes!.label(id)).includes(term)).slice(0, 8);
-  searchInput.addEventListener('keydown',e=>{if(e.key!=='Enter')return;e.preventDefault();const term=normQuery(searchInput.value);const first=searchMatches(term)[0];const firstPlace=placeMatches(term)[0];lastSearch=undefined;if(firstPlace&&!first){setMenu(false);walkOutdoor(firstPlace);}else if(first){setMenu(false);goTo(first);}});
+  searchInput.addEventListener('keydown',e=>{if(e.key!=='Enter')return;e.preventDefault();navIntent=undefined;const term=normQuery(searchInput.value);const first=searchMatches(term)[0];const firstPlace=placeMatches(term)[0];lastSearch=undefined;if(firstPlace&&!first){setMenu(false);walkOutdoor(firstPlace);}else if(first){setMenu(false);goTo(first);}});
   searchInput.addEventListener('input', () => {
     const term = normQuery(searchInput.value), results = get('.walk-results');
     if (!term) { results.hidden = true; return; }
     lastSearch = undefined; const matches = searchMatches(term);
     const places = placeMatches(term);
     results.innerHTML = matches.length || places.length ? places.map(id => `<button data-place="${safe(id)}"><strong>${safe(routes!.label(id))}</strong><small>校園步道 · 帶我走過去 →</small></button>`).join('') + matches.map(d => `<button data-destination="${safe(d.id)}"><strong>${safe(d.displayName && d.displayName !== d.label ? `${d.label} ${d.displayName}` : d.label)}</strong><small>${safe(d.floorId)} · 帶我走到門口 →</small></button>`).join('')
+      : !navigation && isRestroomSearch(term) ? `<div class="walk-empty">${navigationFailed ? '導航資料暫時無法載入；選一間教室帶路可重試。' : '室內導航準備中，稍候會列出最近的廁所。'}</div>`
       : '<div class="walk-empty">找不到這個名稱。可試房號前綴，或選擇上方大樓與樓層探索。</div>';
     results.hidden = false;
   });
@@ -1092,6 +1118,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   mapGo.addEventListener('click', () => {
     const picked = mapSelected;
     if (!picked) return;
+    navIntent = undefined; // the map pick is the newest request
     if (picked.poi) { setMenu(false); walkOutdoor(picked.id); return; }
     if (picked.kind === 'restroom') {
       // Reuse the route-aware restroom search, restricted to the building the player picked.
@@ -1648,6 +1675,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     return n ? (n.path.at(-1) ?? n.position).clone() : undefined;
   }
   function walkToPoint(goal: T.Vector3, label: string) {
+    navIntent = undefined; // a newer request replaces a waiting classroom / cross-tunnel pick
     const p = planRoute(goal);
     if (!p.length) { say('找不到通往任務地點的路，請跟著金色箭頭走。', 4000); return false; }
     clearAuto(); autoPath = p; pathIndex = 0; replans = 0; progressTime = performance.now(); progressPosition.copy(physics.position);
@@ -2311,7 +2339,8 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     const d = world.destinations.find(d => d.id === `${opts.target}-1F-entrance`);
     chooseMode(false);
     // One waiter until navigation / routes are ready; runs once at entry, never per frame.
-    const wait = () => { if (!alive) return; if (routesValidated && (d ? navigation : routes)) { if (d) goTo(d); else walkOutdoor(opts.target!); } else window.setTimeout(wait, 300); };
+    // Building arrivals go through goTo, which waits for the navmesh itself; cross-tunnel places wait in walkOutdoor.
+    const wait = () => { if (!alive) return; if (routesValidated && (d || routes)) { if (d) goTo(d); else walkOutdoor(opts.target!); } else window.setTimeout(wait, 300); };
     wait();
   } else if (opts.overview) chooseMode(true);
   else if (opts.story) chooseMode(false);

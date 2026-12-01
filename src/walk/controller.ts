@@ -19,7 +19,8 @@ export type StepConstraint = (position: Vector3, velocity: Vector3, h: number) =
 
 let ready: Promise<void> | undefined;
 /** Rapier's WASM must be initialised once before any world is built (also in vitest). */
-export const initPhysics = () => (ready ??= RAPIER.init());
+// The wasm is a separate download in the browser build: forget a failed attempt so re-entering 3D retries it.
+export const initPhysics = () => (ready ??= RAPIER.init().catch(error => { ready = undefined; throw error; }));
 
 const RADIUS = .28, HEIGHT = 1.7, OFFSET = .02, HALF = (HEIGHT - 2 * RADIUS) / 2;
 const CHUNK = 48, LARGE = 48, MAX_PER_COLLIDER = 60000;
