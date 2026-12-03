@@ -1,6 +1,6 @@
 {
  "version": 1,
- "note": "只收 artifacts/v12/research/source-check.md 標 ✅ 的 S1–S14。url 是核准的精確網址；file 是 data/sources/ 下的本機來源，不當成網頁連結顯示。",
+ "note": "依 artifacts/v12/research/source-check.md 與 docs/spec-v14.md 第 3 節登錄。url 是核准的精確網址；file 是 data/sources/ 下的本機來源，不當成網頁連結顯示。",
  "sources": [
   {
    "id": "S1",
@@ -89,6 +89,42 @@
    "title": "中山新聞：衝浪課教學內容",
    "locator": "校方新聞",
    "url": "https://news.nsysu.edu.tw/p/406-1120-308729,r2910.php?Lang=zh-tw"
+  },
+  {
+   "id": "S15",
+   "title": "永續海洋休閒運動體驗推廣計畫",
+   "locator": "中山大學，110 年；體驗器材清單",
+   "file": "data/sources/sea/ocean-sport-experience-2021.pdf"
+  },
+  {
+   "id": "S16",
+   "title": "淨海行動・海歸自然－海岸守護行動法定代理人同意書",
+   "locator": "2026-05-09，西子灣北岬海岸",
+   "file": "data/sources/sea/north-cape-cleanup-consent-2026.pdf"
+  },
+  {
+   "id": "S17",
+   "title": "新海研３號研究船",
+   "locator": "國立中山大學管理營運",
+   "url": "https://or3.nsysu.edu.tw/index.php?option=module&lang=cht&task=showlist&id=268"
+  },
+  {
+   "id": "S18",
+   "title": "高雄畫刊：高雄燈塔 開放夜間參觀",
+   "locator": "2023-02-28，旗津旗後山頂",
+   "url": "https://takao.kcg.gov.tw/article/955"
+  },
+  {
+   "id": "S19",
+   "title": "公視新聞：高雄柴山海岸秘境 遊客跌落石縫骨折",
+   "locator": "2020-09-13，崩塌與落石",
+   "url": "https://news.pts.org.tw/article/493787"
+  },
+  {
+   "id": "S20",
+   "title": "環境資訊中心：壽山國家自然公園",
+   "locator": "高位珊瑚礁石灰岩地質",
+   "url": "https://e-info.org.tw/node/111726"
   }
  ]
 }

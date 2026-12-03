@@ -54,7 +54,7 @@ import { AdaptiveQuality, TIERS, initialTier, type Tier } from '../render/qualit
 import { addOutlines, OUTLINE_UNIFORMS } from '../render/outline';
 import { mergeStatic } from '../render/batch';
 import { CampusSound } from '../audio/sound';
-import { CampusMinimap, fitCampusFrame, markerVisible, pickMarker, type MapMarker, type MapMarkerKind, type MapLabel } from './minimap';
+import { CampusMinimap, waterMapExtent, fitCampusFrame, markerVisible, pickMarker, type MapMarker, type MapMarkerKind, type MapLabel } from './minimap';
 import { HAMASEN_MAP_ALIASES, hamasenCardCategory } from '../map/map-landmarks';
 import { actualPlaceText, coalesceMapDraw, bindMapGestures, bindMinimapOpen, busStopMarkers, clampFrame, pointAt, polygonCenter, zoomFrame, type MapPoint } from './campus-map-view';
 import { Terrain } from '../world/terrain';
@@ -397,11 +397,11 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     physics.addObstacles(obstacles); obstacleField.add(obstacles);
     for(const lift of world.lifts)syncLift(lift);physics.setLiftObstacles(liftObstacles(world.lifts));
     const doors = doorConstraint(world.doors);
-    const shore = shoreConstraint(terrain, (x,z,y)=>physics.supportAt(x,z,y),(x,z)=>v12?.allowsWater(x,z)??false,(x,z)=>v12Data.sea?.waterBodies.some(w=>insideWater([x,z],w.polygon))??false);
+    const shore = shoreConstraint(terrain, (x,z,y)=>physics.supportAt(x,z,y),(x,z)=>v12?.allowsWater(x,z)??false,(x,z)=>v12Data.sea?.waterBodies.some(w=>insideWater([x,z],w.kind==='sea' ? v12?.seaSwim?.polygon??w.polygon : w.polygon))??false);
     physics.constrain = (position,velocity,h)=>{ doors(position,velocity,h); shore(position,velocity,h); };
     physics.teleport(world.spawn);
     terrainRef = terrain;
-    startupJobs.push(addCampusProps(world, url => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url), asset, () => alive, (x,z,y)=>physics.supportAt(x,z,y))
+    startupJobs.push(addCampusProps(world, url => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url), asset, () => alive, (x,z,y)=>physics.supportAt(x,z,y), v12Data.seaExtras?.decorBoats)
       .then(specs => { if (!alive) return; physics.addObstacles(specs ?? []); obstacleField.add(specs ?? []); growable?.setVolumes('legacy-props', vegetationBoxes(specs ?? [])); toonify(world.display); featureStatus.legacyProps='ready'; })
       .catch(e => { featureStatus.legacyProps='degraded'; console.warn('campus props',e); })
       .finally(()=>{ legacyPropsReady=true;validateRoutes(); }));
@@ -665,8 +665,8 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     if (passenger.carried || gestures.open || eventPose.sitting || rhythm || notebook?.open || menuOpen() || overview || !walking || photo.active || quiz?.open || director?.blocking || guide.open) return [];
     const p=physics.position, out:Candidate[]=[];
     const add=(id:string,label:string,priority:number,point:T.Vector3|undefined,run:()=>void,targetId=id,actionId=id)=>{if(point)out.push({id,targetId,actionId,targetLabel:targetId.startsWith('npc:')?npcs?.displayName(targetId.slice(4)):undefined,label,priority,point:point.clone(),distance:p.distanceTo(point),run});};
-    for(const a of v12?.actions(p)??[])add(a.id,a.label,85,a.point,a.run);
-    if(v12?.ownsMotion||v12?.fitness.portal)return out;
+    for(const a of v12?.actions(p)??[])add(a.id,a.label,a.priority??85,a.point,a.run);
+    if(v12?.ownsMotion||v12?.fitness.portal||v12?.waterEvents?.blocking)return orderInteractions(out);
     const focused=quests?.progress.tracked;
     const action=campusEvents && campusEventAction(campusEvents,eventWorld(),eventPaused() || eventQueue.busy);
     if(action)add(action.id,action.label,115,p,()=>{if(campusEvents && campusEventAction(campusEvents,eventWorld(),eventPaused())?.actionId===action.actionId){eventQueue.push(campusEvents.act(action.actionId));eventQueue.flush();}},action.targetId,action.actionId);
@@ -982,7 +982,11 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     zoom(d) { if(v12?.locked||passenger.carried||gestures.open)return; if (photo.active) photo.zoom(d); else rig.zoom(d); },
     canLook: () => !overview && !v12?.locked && !passenger.carried && !gestures.open,
   });
-  v12=new V12Runtime({host,scene,data:v12Data,physics,avatar,asset,say,markDiscontinuity:()=>party?.markDiscontinuity(),ground:(x,z)=>terrainRef!.heightAt(x,z),cue:id=>sound.cue(id),params:new URLSearchParams(location.search),inTown:(x,z)=>{const d=structure.context.hamasen?.polygon;return !!d&&insideWater([x,z],d);},modeChanged:()=>{
+  v12=new V12Runtime({host,scene,data:v12Data,physics,avatar,asset,say,
+    waterBusy:onShore=>!!(menuOpen()||overview||!walking||guide.open||notebook?.open||photo.active||director?.blocking||talk?.talking||
+      quiz?.open||miniGameActive||!quests||onShore&&(chase.active||campusEvents?.activity||eventQueue.busy||encounters?.active||passenger.carried||bike.riding)),
+    waterRecord:entry=>{quests?.record(entry);refreshNotebook();},
+    waterStamp:id=>campus.stamp(id),markDiscontinuity:()=>party?.markDiscontinuity(),ground:(x,z)=>terrainRef!.heightAt(x,z),cue:id=>sound.cue(id),params:new URLSearchParams(location.search),inTown:(x,z)=>{const d=structure.context.hamasen?.polygon;return !!d&&insideWater([x,z],d);},modeChanged:()=>{
     if(document.pointerLockElement)document.exitPointerLock();if(campusEvents?.activity)cancelCampusActivity();clearAuto(true);input.release();bike.riding=false;avatar.riding=false;avatar.setSeated(false);physics.setRiding(false);passenger.clear();rig.snap(physics.position);rig.protect();
   }});
   startupJobs.push(v12.load());
@@ -1050,7 +1054,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       // Back to walking first (chooseMode hides the welcome card), then reopen the card for body, colours and nickname.
       case 'character': chooseMode(false); markChar(); get('.walk-welcome').hidden = false; get<HTMLInputElement>('.walk-nick input').value = look().nickname; break;
       case 'restart-tour': if (confirm('重新開始新生導覽？保留角色、收藏、支線與校園手帳。')) { clearProgress(); location.reload(); } break;
-      case 'clear-all': if (confirm('清除全部導覽、收藏、支線與手帳紀錄？此操作無法復原，角色與暱稱保留。')) { clearProgress(); clearCampus(true); quests?.clear(); campusEvents?.clear(); localStorage.removeItem(QUEST_KEY); location.reload(); } break;
+      case 'clear-all': if (confirm('清除全部導覽、收藏、支線與手帳紀錄？此操作無法復原，角色與暱稱保留。')) { clearProgress(); clearCampus(true); quests?.clear(); campusEvents?.clear(); v12?.clearWaterProgress(); localStorage.removeItem(QUEST_KEY); location.reload(); } break;
       case 'exit': close(); break;
     }
   });
@@ -1081,7 +1085,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
 
   // ---- HUD refresh (7 Hz) ----------------------------------------------------------------
   const minimap = get<HTMLCanvasElement>('.walk-minimap'), ctx = minimap.getContext('2d')!;
-  const minimapSheet = new CampusMinimap();
+  const minimapSheet = new CampusMinimap(v12Data.seaExtras, () => v12?.waterEvents?.view.points ?? []);
   const mapCanvas = get<HTMLCanvasElement>('.walk-map-canvas'), mapPick = get('.walk-map-pick'), mapGo = get('[data-map-go]'), mapInfo = get('[data-map-info]');
   const mapHidden = new Set<MapMarkerKind>();
   let collectionData: CollectionData | undefined;
@@ -1109,7 +1113,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   }
   const sea = v12Data.sea;
   for (const water of sea?.waterBodies ?? []) {
-    const [x, z] = polygonCenter(water.polygon);
+    const [x, z] = polygonCenter(water.kind==='sea' ? v12Data.seaExtras?.swim?.polygon ?? water.polygon : water.polygon);
     mapPlaces.push({ id: water.id, x, z, label: 'name' in water && typeof water.name === 'string' ? water.name : '游泳區', priority: 7 });
   }
   const seaCenter = sea?.center;
@@ -1131,7 +1135,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   const mapExtentPoints: MapPoint[] = [
     ...mapPlaces.map(p => [p.x, p.z] as const), ...busMarkers.map(p => [p.x, p.z] as const),
     ...(v12Data.sports?.facilities.flatMap(f => f.polygon) ?? []),
-    ...(sea?.waterBodies.flatMap(w => w.polygon) ?? []), ...(sea?.routes.flatMap(r => r.corridor) ?? []),
+    ...waterMapExtent(sea, v12Data.seaExtras),
   ];
   const collectMarkers = () => {
     const out: MapMarker[] = [{ id: 'bike', kind: 'bike', x: bike.stand.x, y: bike.stand.y, z: bike.stand.z, label: '租車點' }, ...busMarkers, ...restroomMarkers,
@@ -1147,7 +1151,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     // Several stamps share one place; a single marker per place lists them all.
     const places = new Map<string, MapMarker>();
     for (const stamp of collectionData?.stamps ?? []) {
-      if (campus.progress.stamps.includes(stamp.id)) continue;
+      if (stamp.grant === 'event' || campus.progress.stamps.includes(stamp.id)) continue;
       const place = String(stamp.at), known = places.get(place);
       if (known) { known.label += `、${stamp.name}`; continue; }
       const point = Array.isArray(stamp.at) ? new T.Vector3(stamp.at[0], physics.position.y, stamp.at[1]) : routes?.anchor(stamp.at) ?? npcs?.anchorPoint(stamp.at);
@@ -1450,7 +1454,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     return !!npcs && !npcs.isAbsent(id) && !npcs.get(id)?.talking && !storyUsesNpc(id) && !(id==='m3-thief' && (chase.active || miniGameActive));
   }
   function eventPaused() {
-    return !!v12?.ownsMotion || document.hidden || campusEventsPaused({walking:walking && storyStarted && routesValidated,overview,dialogue:!!director?.ui.dialogueOpen,
+    return !!v12?.ownsMotion || !!v12?.waterEvents?.blocking || document.hidden || campusEventsPaused({walking:walking && storyStarted && routesValidated,overview,dialogue:!!director?.ui.dialogueOpen,
       menu:menuOpen(),notebook:!!notebook?.open,photo:photo.active,game:miniGameActive||chase.active||!!quiz?.open,
       blocking:!!director?.blocking,encounter:!!encounters?.active,guide:guide.open});
   }
@@ -2108,8 +2112,8 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     const externalMode=passenger.carried?passenger.motion:bike.riding?BIKE_MOTION:WALK_MOTION;
     const actorBodies=npcs?.bodies(physics.position)??[];
     const motionPaused=!walking||overview||menuOpen()||!!notebook?.open||!!director?.blocking||photo.active||guide.open||!!quiz?.open||gestures.open;
-    const extraFoot=v12?.update(realDt,input.direction(rig.forward),actorBodies,sky.preset,externalMode,motionPaused,dt);
-    if(extraFoot)physics.carry(extraFoot);
+    const extraFoot=v12?.update(realDt,input.direction(rig.forward),actorBodies,sky.preset,externalMode,motionPaused,dt,input.running);
+    if(extraFoot && !physics.position.equals(extraFoot))physics.carry(extraFoot);
     if(rhythm?.round.spec.presentation==='surf'&&!v12?.surfActive)cancelCampusActivity();
     const feet=[physics.position,...actorBodies.map(b=>b.position)];
     // Observe the car before it moves, so the anchor is captured at its old pose.
@@ -2136,7 +2140,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     // frame must already accept walking; a one-frame lag discards the first exit key/pointerdown.
     input.mode = passenger.carried||v12?.locked?'carried':gestures.open?'menu':director?.ui.dialogueOpen ? 'dialogue' : guide.open || notebook?.open || menuOpen() || quiz?.open ? 'menu' : photo.active ? 'photo' : 'walk';
     scheduleNpcs();
-    const pausedEvents = !!v12?.ownsMotion || passenger.carried || gestures.open || !walking || overview || !!notebook?.open || menuOpen() || !!director?.blocking || photo.active || !!quiz?.open || chase.active || autoPath.length > 0;
+    const pausedEvents = !!v12?.ownsMotion || !!v12?.waterEvents?.blocking || passenger.carried || gestures.open || !walking || overview || !!notebook?.open || menuOpen() || !!director?.blocking || photo.active || !!quiz?.open || chase.active || autoPath.length > 0;
     encounters?.update(dt, encounterWorld(), pausedEvents || !!campusEvents?.activity || eventQueue.busy);
     animateEncounter(dt, time, pausedEvents);
     if (!notebook?.open && !menuOpen() && !director?.blocking) quests?.update(questWorld());
@@ -2196,7 +2200,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       const model = notebookModel(), key = JSON.stringify(model);
       if (key !== journalKey) { journalKey = key; notebook.update(model); }
     }
-    if (!v12?.ownsMotion && !passenger.carried && !gestures.open && !overview && storyStarted && !photo.active && !notebook?.open && !menuOpen()) director?.update(time, dt);
+    if (!v12?.ownsMotion && !v12?.waterEvents?.blocking && !passenger.carried && !gestures.open && !overview && storyStarted && !photo.active && !notebook?.open && !menuOpen()) director?.update(time, dt);
     else director?.ui.badge(null);
     if(eventPose.sitting || rhythm){director?.ui.badge(null);director?.ui.pointer(null);}
     updateEventSpeech(time);
@@ -2253,7 +2257,15 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     }
     else if (!overview) {
       rig.poseView=avatar.seatView;
-      rig.update(dt, { foot: physics.position, running: input.running, moving: speed > .25, gait:bike.riding?'ride':input.running?'run':'walk', blocked:cameraBlocked(), follow:cameraFollowTarget({mode:rig.mode,axes:input.axes,speed,heading:avatar.heading,route:autoPath.length>0,blocked:cameraBlocked()}) });
+      const boat=v12?.craft.route ? v12.craft : undefined;
+      const swim=v12?.swim.water ? v12.swim : undefined;
+      const water=boat??swim, pace=boat?.actualSpeed??speed;
+      const running=water ? !!water.sprinting && !motionPaused : input.running;
+      const blocked=cameraBlocked();
+      rig.update(dt, { foot:boat ? avatar.root.position : physics.position, running, moving:pace>.25,
+        gait:water?'water':bike.riding?'ride':running?'run':'walk', blocked,
+        follow:cameraFollowTarget({mode:rig.mode,axes:input.axes,speed:pace,heading:water?.heading??avatar.heading,
+          route:!water&&autoPath.length>0,blocked}) });
       // The centered avatar covers the speaker in a narrow portrait view.
       const portraitPhone = innerWidth < 760 && innerWidth < innerHeight && (coarse || host.classList.contains('has-touch'));
       const dialogue = !!director?.ui.dialogueOpen && (portraitPhone || rig.avatarOpacity < 1);
@@ -2270,7 +2282,8 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       cam.left = -extent; cam.right = extent; cam.top = extent; cam.bottom = -extent; cam.far = 900; cam.updateProjectionMatrix();
       sky.shadowTexel = 2 * extent / sun.shadow.mapSize.x;
     }
-    sky.update(dt, overview ? orbit.target : physics.position, overview);
+    sky.update(dt, overview ? orbit.target : physics.position, overview, v12?.onOpenWater);
+    v12?.updateWaterLabels(camera, !overview && !motionPaused && !v12.locked, time);
     if (sound.enabled) { sound.setMood(sky.preset); sound.duck(!!director?.ui.dialogueOpen); }
     fill.position.set(physics.position.x, physics.position.y + 2.6, physics.position.z);
     fill.intensity += ((sky.preset === 'night' ? 4 : sky.preset === 'sunset' ? 1.2 : 0) - fill.intensity) * Math.min(1, dt * 2);
@@ -2296,6 +2309,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       return party?.qa() ?? { phase: 'offline', members: [],
         resources: readPartyResources?.() ?? Object.freeze({mixers: 0, skeletons: 0, paletteTextures: 0, sourceLeases: 0}) };
     },
+    get dataIssues(){return QA ? [...v12Data.issues] : undefined;},
     get lifts(){return world.lifts.map(l=>l.runtime.snapshot);},
     get motion(){return v12?.ownsMotion?v12.mode:passenger.carried?passenger.motion:bike.riding?BIKE_MOTION:WALK_MOTION;},
     get water(){return {conditions:v12?.policy.conditions,stamina:v12?.swim.stamina,phase:v12?.swim.phase};},
@@ -2345,6 +2359,14 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     /** QA only: the navmesh path between two points, as [x, y, z] triples. */
     qaNavPath: (a: number[], b: number[]) => QA && navigation ? navigation.findPath(new T.Vector3(a[0], a[1], a[2]), new T.Vector3(b[0], b[1], b[2])).map(p => p.toArray()) : [],
     get qaMap() { return QA ? { frame: mapFrame, markers: mapMarkers.map(m => ({id:m.id,x:m.x,z:m.z})), labels: minimapSheet.overviewLabelIds, selected: mapSelected?.id } : undefined; },
+    /** QA only (?qa=1): move the rented craft on open water for screenshots; logic is covered by vitest. */
+    qaCraftPlace: (x: number, z: number, heading?: number) => {
+      if (!QA || !v12?.craft.route) return false;
+      v12.craft.position.set(x, v12.craft.position.y, z);
+      if (heading !== undefined) v12.craft.heading = heading;
+      return true;
+    },
+    get qaWaterHud() { return QA ? { craft: v12?.craft.route?.craft, motion: v12?.mode, status: document.querySelector<HTMLElement>('.walk-v12-status')?.textContent ?? null } : undefined; },
     qaPlace: (x: number, z: number, y?: number, face?: [number, number]) => QA ? teleportTo(new T.Vector3(x, y ?? 0, z), face && new T.Vector3(face[0], y ?? 0, face[1]), y !== undefined) : false,
     plan(to?: string) {
       const g = to ? walkGoal(to) : director?.goal(); const nav = g && navigation ? navigation.findPath(physics.position, g).length : -1; const out = g && routes ? routes.path(physics.position, g).length : -1;

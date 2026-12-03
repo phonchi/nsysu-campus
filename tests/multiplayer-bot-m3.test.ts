@@ -36,6 +36,16 @@ describe('M3 bot trajectory against campus data', () => {
     }
   });
 
+  it('sails the v14 offshore corridor beyond the v13 envelope', () => {
+    const sea = data<{seaV14: {routes: {craft: string; corridor: [number,number][]}[]}}>('sea.json');
+    const sail = sea.seaV14.routes.find(r => r.craft === 'sail')!;
+    const stage = M3_STAGES.find(s => s.name === 'sail offshore')!;
+    expect('pose' in stage && stage.pose.mode).toBe('sail');
+    const [x,,z] = pose('sail offshore').p;
+    expect(x).toBeLessThan(-700);
+    expect(inside([x,z], sail.corridor)).toBe(true);
+  });
+
   it('replays an authored trip that stays onboard at a blocked exit and safely alights at the destination', () => {
     const d = data<BusData>('bus-routes.json');
     const bus = new BusService(d.routes, d.stops);

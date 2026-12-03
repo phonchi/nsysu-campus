@@ -18,15 +18,17 @@ export const M3_STAGES: ReplayStage[] = [
   { name: 'tread sea-swim', epoch: 1, pose: outdoors([-334, -0.6, 115], 'tread', 'swim') },
   { name: 'SUP sup-loop', epoch: 2, cut: true, pose: outdoors([-332, -0.47, 62], 'paddleStand', 'sup') },
   { name: 'kayak kayak-loop', epoch: 3, cut: true, pose: outdoors([-332, -0.38, 72], 'paddleSit', 'kayak') },
-  { name: 'board at gate-in', epoch: 4, cut: true, pose: outdoors([-81.83, -0.097, 592.07]) },
-  { name: 'ride campus-bus', epoch: 5, carrier: 'bus', destination: 'admin-up' },
-  { name: 'alight blocked', epoch: 5, carrier: 'bus', destination: 'admin-up', blocked: true },
-  { name: 'alight admin-up', epoch: 6, pose: outdoors([-56.46, -0.14, 147.84]) },
-  { name: 'approach SC-lift-1', epoch: 7, cut: true, pose: liftLanding('SC-1F', 0.08) },
-  { name: 'ride SC-lift-1', epoch: 8, carrier: 'lift', destination: 'SC-2F' },
-  { name: 'leave lift on SC-2F', epoch: 9, pose: liftLanding('SC-2F', 3.78) },
-  { name: 'walk to fitness-portal-gym', epoch: 10, cut: true, pose: outdoors([-29.8, -0.172, 161.34]) },
-  { name: 'enter fitness-center-1', epoch: 11, pose: {
+  // v14 open sea: a sailed Laser west of the v13 envelope (x < -700). Root = helm anchor lowered by the seated pelvis.
+  { name: 'sail offshore', epoch: 4, cut: true, pose: outdoors([-859, -0.48, 105], 'sit', 'sail') },
+  { name: 'board at gate-in', epoch: 5, cut: true, pose: outdoors([-81.83, -0.097, 592.07]) },
+  { name: 'ride campus-bus', epoch: 6, carrier: 'bus', destination: 'admin-up' },
+  { name: 'alight blocked', epoch: 6, carrier: 'bus', destination: 'admin-up', blocked: true },
+  { name: 'alight admin-up', epoch: 7, pose: outdoors([-56.46, -0.14, 147.84]) },
+  { name: 'approach SC-lift-1', epoch: 8, cut: true, pose: liftLanding('SC-1F', 0.08) },
+  { name: 'ride SC-lift-1', epoch: 9, carrier: 'lift', destination: 'SC-2F' },
+  { name: 'leave lift on SC-2F', epoch: 10, pose: liftLanding('SC-2F', 3.78) },
+  { name: 'walk to fitness-portal-gym', epoch: 11, cut: true, pose: outdoors([-29.8, -0.172, 161.34]) },
+  { name: 'enter fitness-center-1', epoch: 12, pose: {
     ...outdoors([-23.8, -30, 193.14]), space: 'fitness-center-1',
   } },
 ];

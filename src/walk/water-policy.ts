@@ -1,6 +1,6 @@
 import type {SeaActivity,SeaConditions,WaterDecision} from '../world/v12-types';
 const cache=new Map<number,number[]>();
-function rng(seed:number){return ()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t^=t+Math.imul(t^t>>>7,61|t);return ((t^t>>>14)>>>0)/4294967296;};}
+export function rng(seed:number){return ()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t^=t+Math.imul(t^t>>>7,61|t);return ((t^t>>>14)>>>0)/4294967296;};}
 /** daily-wave-v1: UTC is used only to enumerate civil dates (never to choose today's date).
  * Fisher-Yates year permutation, fixed seed year XOR 0x64777631; date seed chooses decimetres. */
 export function waveHeight(yyyymmdd:string|number):number {

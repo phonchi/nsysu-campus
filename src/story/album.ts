@@ -23,7 +23,7 @@ export class Album {
     const given = new Set<string>();
     for (const t of Object.values(npcs?.trees ?? {})) for (const n of Object.values(t.nodes)) for (const e of [...(n.effects ?? []), ...(n.choices ?? []).flatMap(c => c.effects ?? [])]) if ('stamp' in e) given.add(e.stamp);
     for (const s of data.stamps) {
-      if (given.has(s.id)) continue;
+      if (given.has(s.id) || s.grant === 'event') continue;
       const p = world.place(s.at);
       if (p) this.placeStamps.push({ id: s.id, x: p.x, z: p.z, r: s.r });
     }

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { Vector3 } from 'three';
 import { expect,it } from 'vitest';
 import { Album, type AlbumWorld } from '../src/story/album';
 import { Campus, normalizeCampus } from '../src/story/collection';
@@ -29,4 +31,22 @@ it('talk facts read live quest flags and grants without copying them into Campus
  expect(talk.facts.hasItem('card')).toBe(true);expect(talk.facts.hasItem('cup')).toBe(true);
  expect(campus.progress.flags).toEqual(['npc.met']);expect(story.progress.flags).toEqual(['story.done']);
  completed=false;quests.grants=[];expect(talk.facts.hasItem('card')).toBe(false);expect(talk.facts.flag('quest.q.done')).toBe(false);
+});
+
+
+it('活動章只在活動授予時蓋章，不計入十枚地點章的 collector 門檻',()=>{
+ const col:CollectionData=JSON.parse(readFileSync('public/data/collection.json','utf8'));
+ const water=col.stamps.filter(s=>s.grant==='event');
+ expect(water.map(s=>s.id)).toEqual(['sea-voyager','sea-master']);
+ expect(water.every(s=>s.hidden)).toBe(true);
+ expect(col.stamps.filter(s=>!s.hidden)).toHaveLength(10);
+ const campus=new Campus(normalizeCampus({}));
+ const album=new Album(col,undefined,campus,{...world,place:at=>Array.isArray(at)?{x:at[0],z:at[1]}:undefined});
+ for(const [i,s] of water.entries()){
+  const [x,z]=s.at as [number,number];album.update(1000+i*1000,new Vector3(x,0,z));
+  expect(campus.progress.stamps).not.toContain(s.id);
+  campus.stamp(s.id);
+  expect(campus.progress.stamps).toContain(s.id);
+ }
+ expect(campus.progress.achievements).not.toContain('collector');
 });

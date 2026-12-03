@@ -13,13 +13,17 @@ import json
 import math
 import re
 import sys
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / 'public/data'
 GROUND_Y = -0.055                                  # src/world/terrain.ts
-PLAY_BOUNDS = (-700.0, -1060.0, 1000.0, 744.0)     # src/world/terrain.ts（x0, z0, x1, z1）
+PLAY_BOUNDS = (-700.0, -1060.0, 1000.0, 744.0)     # src/world/bounds.ts (xmin, zmin, xmax, zmax)
+SEA_BOUNDS = (-880, -700, -180, 616)
+WORLD_BOUNDS = (-880.0, -1060.0, 1000.0, 744.0)
+SEA_MARGIN = 4
 CAMPUS_GROUND = (-330.0, -330.0, 260.0, 480.0)     # src/walk-world.ts
 # src/walk-art.ts:153 目前的沙灘多邊形（Astra 之後會把南端從網球區退開）。
 BEACH_POLYGON = [[-330.0, 40.0], [-262.0, 48.0], [-240.0, 120.0], [-232.0, 220.0], [-246.0, 330.0], [-330.0, 380.0]]
@@ -27,7 +31,7 @@ IMAGERY_PROVENANCE = '依內政部國土測繪中心 2024 正射影像描繪（�
 OSM_PROVENANCE = 'OpenStreetMap contributors，ODbL 1.0'
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 來源登錄：只收 artifacts/v12/research/source-check.md 標 ✅ 的 S1–S14。url 必須是該表的精確網址；只有本機 PDF 的來源不給 url。
+# 來源登錄：依 artifacts/v12/research/source-check.md 與 docs/spec-v14.md 第 3 節登錄。url 必須是該表的精確網址；只有本機 PDF 的來源不給 url。
 # ---------------------------------------------------------------------------------------------------------------------
 _SEA = 'data/sources/sea/'
 SOURCES = [
@@ -46,6 +50,12 @@ SOURCES = [
     {'id': 'S12', 'title': '中山新聞：夕陽獨木舟', 'locator': '2020-11-16', 'url': 'https://news.nsysu.edu.tw/p/406-1120-247014.php'},
     {'id': 'S13', 'title': '中山新聞：水中救生課', 'locator': '2021-11-23', 'url': 'https://news.nsysu.edu.tw/p/406-1120-271505.php'},
     {'id': 'S14', 'title': '中山新聞：衝浪課教學內容', 'locator': '校方新聞', 'url': 'https://news.nsysu.edu.tw/p/406-1120-308729,r2910.php?Lang=zh-tw'},
+    {'id': 'S15', 'title': '永續海洋休閒運動體驗推廣計畫', 'locator': '中山大學，110 年；體驗器材清單', 'file': _SEA + 'ocean-sport-experience-2021.pdf'},
+    {'id': 'S16', 'title': '淨海行動・海歸自然－海岸守護行動法定代理人同意書', 'locator': '2026-05-09，西子灣北岬海岸', 'file': _SEA + 'north-cape-cleanup-consent-2026.pdf'},
+    {'id': 'S17', 'title': '新海研３號研究船', 'locator': '國立中山大學管理營運', 'url': 'https://or3.nsysu.edu.tw/index.php?option=module&lang=cht&task=showlist&id=268'},
+    {'id': 'S18', 'title': '高雄畫刊：高雄燈塔 開放夜間參觀', 'locator': '2023-02-28，旗津旗後山頂', 'url': 'https://takao.kcg.gov.tw/article/955'},
+    {'id': 'S19', 'title': '公視新聞：高雄柴山海岸秘境 遊客跌落石縫骨折', 'locator': '2020-09-13，崩塌與落石', 'url': 'https://news.pts.org.tw/article/493787'},
+    {'id': 'S20', 'title': '環境資訊中心：壽山國家自然公園', 'locator': '高位珊瑚礁石灰岩地質', 'url': 'https://e-info.org.tw/node/111726'},
 ]
 SOURCE_BY_ID = {s['id']: s for s in SOURCES}
 APPROVED_URLS = [s['url'] for s in SOURCES if 'url' in s]
@@ -57,7 +67,7 @@ def binding(*ids: str) -> dict:
     urls, files = [], []
     for i in ids:
         if i not in SOURCE_BY_ID:
-            raise KeyError(f'未登錄的來源 {i}（只能用 S1–S14）')
+            raise KeyError(f'未登錄的來源 {i}（只能用登錄內的代號）')
         s = SOURCE_BY_ID[i]
         if 'url' in s and s['url'] not in urls:
             urls.append(s['url'])
@@ -73,7 +83,7 @@ def binding(*ids: str) -> dict:
 def sources_registry() -> dict:
     return {
         'version': 1,
-        'note': '只收 artifacts/v12/research/source-check.md 標 ✅ 的 S1–S14。url 是核准的精確網址；file 是 data/sources/ 下的本機來源，不當成網頁連結顯示。',
+        'note': '依 artifacts/v12/research/source-check.md 與 docs/spec-v14.md 第 3 節登錄。url 是核准的精確網址；file 是 data/sources/ 下的本機來源，不當成網頁連結顯示。',
         'sources': [{k: v for k, v in s.items() if k != 'files'} | ({'files': s['files']} if 'files' in s else {}) for s in SOURCES],
     }
 
@@ -252,7 +262,7 @@ def polys_overlap(a, b, eps: float = 0.05) -> bool:
     return any(in_poly(p, a) and dist_point_poly(p, a) > eps for p in b)
 
 
-def polygon_problems(poly, label: str, bounds=PLAY_BOUNDS, min_area: float = 0.5) -> list[str]:
+def polygon_problems(poly, label: str, bounds=PLAY_BOUNDS, min_area: float = 0.5, bounds_name='PLAY_BOUNDS') -> list[str]:
     if not isinstance(poly, list) or len(poly) < 3:
         return [f'{label}：多邊形至少要 3 個點']
     for p in poly:
@@ -265,7 +275,7 @@ def polygon_problems(poly, label: str, bounds=PLAY_BOUNDS, min_area: float = 0.5
         out.append(f'{label}：多邊形自我相交')
     bad = [p for p in poly if not in_bounds(p[0], p[1], bounds)]
     if bad:
-        out.append(f'{label}：{len(bad)} 個點在 PLAY_BOUNDS 之外，例如 {bad[0]}')
+        out.append(f'{label}：{len(bad)} 個點在 {bounds_name} 之外，例如 {bad[0]}')
     return out
 
 
@@ -598,8 +608,78 @@ def distance_to_paths(p, paths):
 # 台詞檢查：每句 ≤28 字、全形標點、不用未核准的敘述
 # ---------------------------------------------------------------------------------------------------------------------
 HALF_WIDTH_PUNCTUATION = set(',.!?:;()')
-BANNED_PHRASES = ['刷卡', '一卡通', '泳帽', '長泳', '第一二道', '第一、二道', '中午健身', '免費時段', '每層都有男女']
+BANNED_PHRASES = ['刷卡', '一卡通', '泳帽', '長泳', '第一二道', '第一、二道', '中午健身', '免費時段', '每層都有男女', '海豚', '海龜']
 _PLACEHOLDER = re.compile(r'\{[A-Za-z]+\}')
+
+
+
+# References apply to the nearest source-bound object (POI, landmark or event).
+NAMED_TERMS = {
+    '高雄燈塔': ('S18',), '旗津': ('S18',), '旗後': ('S18',), '旗津旗後山': ('S18',),
+    '新海研3號': ('S17',), '柴山': ('S19',), '柴山海岸': ('S19',),
+    '壽山': ('S20',), '北岬': ('S16',), '北岬淨海': ('S16',),
+}
+# Geological descriptions require evidence even when no place name is printed.
+SOURCE_CLAIMS = {'珊瑚礁': ('S16', 'S20')}
+UNSUPPORTED_WATER_TERMS = ('海上三鐵', '北堤綠燈', '南堤紅燈')
+_WATER_TERM_SOURCES = {**NAMED_TERMS, **SOURCE_CLAIMS}
+_SOURCE_FIELDS = {'sources', 'sourceFiles', 'sourceIds'}
+
+
+def _normal_copy(text):
+    return ''.join(unicodedata.normalize('NFKC', text).split()).replace('新海研三號', '新海研3號')
+
+
+def verify_names(row, label, errors, inherited=()):
+    """Verify water copy and source attribution, including nested event dialogue and quiz options."""
+    if isinstance(row, list):
+        for item in row:
+            verify_names(item, label, errors, inherited)
+    elif isinstance(row, dict):
+        ids = row.get('sourceIds', inherited)
+        for key, value in row.items():
+            if key not in _SOURCE_FIELDS:
+                verify_names(value, label + '.' + key, errors, ids)
+    elif isinstance(row, str):
+        text = _normal_copy(row)
+        if (any(term in text for term in (*UNSUPPORTED_WATER_TERMS, *BANNED_PHRASES))
+                or ('新海研3號' in text and any(t in text for t in ('母港', '船長', '噸位', '航行時刻')))):
+            errors.append(f'{label}：未核准的專有名稱或敘述「{row}」')
+        for term, sources in _WATER_TERM_SOURCES.items():
+            if term not in text:
+                continue
+            if term in NAMED_TERMS and label.endswith('.labelFallback'):
+                errors.append(f'{label}：備用名稱含專有名稱「{term}」')
+            elif not any(src in inherited for src in sources):
+                errors.append(f'{label}：「{term}」須附 {" 或 ".join(sources)}')
+
+
+def _displayed_texts(row):
+    """Yield this object's text. A child with its own sources has a separate attribution scope."""
+    if isinstance(row, str):
+        yield _normal_copy(row)
+    elif isinstance(row, (list, dict)):
+        children = row
+        if isinstance(row, dict):
+            children = (v for k, v in row.items() if k not in _SOURCE_FIELDS and k != 'named')
+        for child in children:
+            if not isinstance(child, dict) or 'sourceIds' not in child:
+                yield from _displayed_texts(child)
+
+
+def check_named_list(row, label, errors):
+    names = row.get('named', [])
+    if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+        errors.append(f'{label}.named：預期名稱陣列')
+        return
+    texts = tuple(_displayed_texts(row))
+    # A declared full name such as 旗津旗後山 covers both 旗津 and 旗後 in this object.
+    declared = {_normal_copy(n) for n in names}
+    displayed = {term for term in NAMED_TERMS if any(term in text for text in texts)}
+    declared_here = displayed & declared
+    for term in sorted(displayed):
+        if not any(term in full for full in declared_here):
+            errors.append(f'{label}.named：缺少專有名稱「{term}」')
 
 
 def lint_line(text: str, expansions: list[str] | None = None, limit: int = 28) -> list[str]:

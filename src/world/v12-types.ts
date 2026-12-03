@@ -24,16 +24,16 @@ export type GestureId='wave'|'bow'|'thumbsUp'|'clap';
 export interface GestureReaction { npcId:string;kind:'wave'|'bow'|'clap'|'nod';role:'primary'|'secondary' }
 /** v12.0 implements walk, bike and lift-carried; other modes reserve the frozen v12.1 contract. */
 export type MotionMode={kind:'walk'}|{kind:'bike'}|{kind:'swim';waterId:string}|
- {kind:'watercraft';craftId:string;type:'sup'|'kayak'}|
+ {kind:'watercraft';craftId:string;type:'sup'|'kayak'|'sail'}|
  {kind:'carried';carrier:'lift'|'bus';id:string;localAnchor:P3}|
  {kind:'rescue';waterId:string}|{kind:'exercise';equipmentId:string};
 
-export type SourceId='S1'|'S2'|'S3'|'S4'|'S5'|'S6'|'S7'|'S8'|'S9'|'S10'|'S11'|'S12'|'S13'|'S14';
+export type SourceId='S1'|'S2'|'S3'|'S4'|'S5'|'S6'|'S7'|'S8'|'S9'|'S10'|'S11'|'S12'|'S13'|'S14'|'S15'|'S16'|'S17'|'S18'|'S19'|'S20';
 export interface SourceBinding { sources:string[]; sourceIds:SourceId[] }
 export interface WaterBodySpec extends SourceBinding {id:string;kind:'sea'|'pool';polygon:Point2[];surfaceY:number;entryPoints:P3[];exitPoints:P3[];rescuePaths:P3[][];safeReturnPoints:P3[];basis:Basis;designNote?:string;open?:boolean}
 export interface WaterRouteSpec extends SourceBinding {id:string;waterId:string;craft:'sup'|'kayak';launchPoint:P3;returnPoint:P3;waypoints:Point2[];corridor:Point2[];exclusions:Point2[][]}
 export interface SeaConditions {date:string;waveHeightM:number;period:'day'|'sunset'|'night';typhoonWarning:boolean;thunder:boolean;operatorClosed:boolean;qaOverride:boolean}
-export type SeaActivity='swim'|'sup'|'kayak'|'surf-class'|'supervised-training'|'sailing-show';
+export type SeaActivity='swim'|'sup'|'kayak'|'sail'|'surf-class'|'supervised-training'|'sailing-show';
 export interface WaterDecision {allowed:boolean;recall:boolean;reasons:('night'|'wave-1'|'wave-2'|'typhoon'|'thunder'|'operator')[]}
 export interface TimedCourse {id:string;mode:'run'|'swim';waterId?:string;corridor:Point2[];gates:{id:string;a:P3;b:P3;direction:Point2}[];requiredGateSequence:string[]}
 export interface FitnessPortal {id:string;exteriorTrigger:P3;exteriorReturnPoints:P3[];interiorSceneId:string;interiorSpawn:P3}
@@ -46,4 +46,4 @@ export interface SeaData {hazards?:{kind?:string;polygon:Point2[]}[];waterBodies
 export interface SportsData {facilities:SportFacility[];courses:TimedCourse[];portals:FitnessPortal[];equipment:EquipmentSpec[]}
 export interface FitnessScene {id:string;polygon:Point2[];floorY:number;equipment:EquipmentSpec[];exitPoint:P3}
 export interface FitnessData {scenes:FitnessScene[]}
-export interface WaterAvatarFrame {renderRootWorld:P3;heading:number;clip:'Swim'|'Tread'|'PaddleStand'|'PaddleSit'}
+export interface WaterAvatarFrame {renderRootWorld:P3;heading:number;clip:'Swim'|'Tread'|'PaddleStand'|'PaddleSit'|'Sit'}

@@ -2,6 +2,11 @@ import type { Vector3 } from 'three';
 import { contentBounds, layoutMapLabels, mapMarkerRadius, graphPathSegments, pathLayerAlpha, pointAt, pointInPolygon, polygonCenter, type MapBounds, type MapPoint, type OutdoorMapGraph, type PlacedMapLabel } from './campus-map-view';
 import { HAMASEN_MAP_ALIASES, hamasenMarkerStyle, SHOP_MAP_SCALE, type HamasenMapPlace } from '../map/map-landmarks';
 
+import type { SeaExtras } from '../world/water-v14-types';
+import type { WaterEventPoint } from './water-events';
+import { drawWaterPois, drawWaterTargets, paintWaterZones, waterMapZones, waterPoiLabels } from './water-map';
+export { waterMapExtent } from './water-map';
+
 type P = [number, number];
 export interface MapLabel { id: string; label: string; x: number; z: number; priority: number; minScale?: number; major?: boolean }
 export interface MapBuilding { id: string; name: string; kind: string; walkable: boolean; polygon: P[]; holes?: P[][] }
@@ -73,6 +78,11 @@ export class CampusMinimap {
   private background: readonly MapPoint[] = [];
   private bounds: [number, number, number, number] = [0, 0, 1, 1];
 
+  private readonly waterPlaces: MapLabel[];
+  constructor(private readonly sea?:SeaExtras, private readonly eventPoints:()=>readonly WaterEventPoint[] = ()=>[]) {
+    this.waterPlaces=waterPoiLabels(sea?.pois??[]);
+  }
+
   async load(asset: (p: string) => string) {
     const data = await fetch(asset('data/campus-map.json')).then(r => r.json() as Promise<MapData>);
     this.buildings = data.buildings;
@@ -100,6 +110,7 @@ export class CampusMinimap {
     g.lineWidth = 1.5; g.strokeStyle = '#2a2c4a';
     data.background.forEach((p,i)=>{poly(p,data.backgroundHoles?.[i]);g.fillStyle='#e1d5bd';g.fill('evenodd');g.stroke();});
     for(const b of data.buildings){poly(b.polygon,b.holes);g.fillStyle=KIND[b.kind]??'#c75f4a';g.fill('evenodd');g.stroke();}
+    paintWaterZones(g, waterMapZones(this.sea));
     this.sheet = c;
     // Build once from the navigation graph, including the hill links absent from the OSM roads.
     // The base map remains available if this optional overlay cannot be fetched.
@@ -156,6 +167,7 @@ export class CampusMinimap {
       ctx.lineJoin = ctx.lineCap = 'round'; ctx.stroke(this.paths);
       ctx.restore();
     }
+    drawWaterPois(ctx,frame,this.sea?.pois??[]);
     const selectedBuilding = this.buildings.find(b => `building:${b.id}` === selected);
     if (selectedBuilding) {
       ctx.beginPath();
@@ -166,7 +178,8 @@ export class CampusMinimap {
     }
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '700 12px "Noto Sans TC",sans-serif';
     const blocked = [...markers.map(m => { const r = mapMarkerRadius(frame.scale, m.id === selected) + 2; return { x: frameX(frame, m.x) - r, y: frameY(frame, m.z) - r, width: r * 2, height: r * 2, priority: 0 }; }), { x: frameX(frame, foot.x) - 19, y: frameY(frame, foot.z) - 19, width: 38, height: 38, priority: 0 }];
-    const labels = collectMapLabels(this.buildings, places, markers, this.graphLabels, selected);
+    for(const p of this.waterPlaces)blocked.push({x:frameX(frame,p.x)-6,y:frameY(frame,p.z)-6,width:12,height:12,priority:0});
+    const labels = collectMapLabels(this.buildings, [...places,...this.waterPlaces], markers, this.graphLabels, selected);
     for (const m of markers) {
       const x = frameX(frame, m.x), y = frameY(frame, m.z), r = mapMarkerRadius(frame.scale, m.id === selected);
       if (m.kind === 'mate') { drawMateMarker(ctx, m, x, y, r); continue; }
@@ -191,6 +204,7 @@ export class CampusMinimap {
       ctx.strokeStyle = '#e9b949'; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.arc(frameX(frame, goal.x), frameY(frame, goal.z), 16, 0, Math.PI * 2); ctx.stroke();
     }
+    drawWaterTargets(ctx,frame,this.eventPoints(),false);
     ctx.save(); ctx.translate(frameX(frame, foot.x), frameY(frame, foot.z));
     ctx.fillStyle = '#ffffffbb'; ctx.beginPath(); ctx.arc(0, 0, 18, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = '#173e4980'; ctx.lineWidth = 3; ctx.stroke(); ctx.rotate(-yaw);
@@ -209,6 +223,8 @@ export class CampusMinimap {
     ctx.translate(W / 2, H / 2); ctx.scale(zoom, zoom); ctx.translate(-(foot.x - x0), -(foot.z - z0));
     ctx.drawImage(this.sheet, 0, 0);
     ctx.restore();
+    const frame:MapFrame={x0:foot.x-W/(2*zoom),z0:foot.z-H/(2*zoom),width:W,height:H,scale:zoom};
+    drawWaterPois(ctx,frame,this.sea?.pois??[]);
     ctx.save();
     ctx.font = '700 10px "Noto Sans TC",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     for (const marker of [...this.destinationMarkers, ...markers]) {
@@ -230,6 +246,7 @@ export class CampusMinimap {
       ctx.fillStyle = '#e9b949'; ctx.strokeStyle = '#2a2c4a'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(gx, gy, out ? 6 : 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
+    drawWaterTargets(ctx,frame,this.eventPoints(),true);
     ctx.save(); ctx.translate(W / 2, H / 2); ctx.rotate(-yaw);
     ctx.fillStyle = '#173e49'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(-6, 6); ctx.lineTo(6, 6); ctx.closePath(); ctx.fill(); ctx.stroke();

@@ -48,7 +48,9 @@
     { "id": "good-samaritan", "name": "手", "at": "arcade", "r": 4, "hidden": true, "desc": "幫了迷路的人，或還了隨身碟。" },
     { "id": "three-laps", "name": "跑鞋", "at": "admin", "r": 4, "hidden": true, "desc": "跟阿柏跑了三次。" },
     { "id": "shop-regular", "name": "集點", "at": "ACTIVITY", "r": 4, "hidden": true, "desc": "海風小舖買了三次。" },
-    { "id": "monkey-guard", "name": "哨子", "at": [82, 62], "r": 4, "hidden": true, "desc": "猴子追逐成功，袋子撿回來了。" }
+    { "id": "monkey-guard", "name": "哨子", "at": [82, 62], "r": 4, "hidden": true, "desc": "猴子追逐成功，袋子撿回來了。" },
+    { "id": "sea-voyager", "name": "西灣初航", "at": [-5000, -5000], "r": 6, "hidden": true, "grant": "event", "desc": "完成第一項水域活動。" },
+    { "id": "sea-master", "name": "西灣海域通", "at": [-5000, -5000], "r": 10, "hidden": true, "grant": "event", "desc": "完成八類水域探索活動。" }
   ],
   "achievements": [
     { "id": "collector", "name": "集章完成", "desc": "十枚集章全部蓋滿。", "rule": { "stamps": 10 } },

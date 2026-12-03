@@ -4,7 +4,7 @@
     python3 -B tools/verify_v12_world.py        # 有錯誤時以代碼 1 結束；警告只列出
 
 檢查：
-  來源    sources 只能是 source-check.md 標 ✅ 的網址，sourceIds 只能是 S1–S14，sourceFiles 只能是存在的 data/sources/**
+  來源    sources 只能是 source-check.md 標 ✅ 的網址，sourceIds 必須在核實登錄內，sourceFiles 只能是存在的 data/sources/**
   幾何    多邊形合法（有限、不自交、有面積）且在 PLAY_BOUNDS 內；游泳區離沙灘 25–60 m、不碰防波堤禁入區
   帆船    兩隊各 4 艘，航線在游泳區外側
   公車    站序與 spec 一致；每段路徑連續；sourceEdgeIds 是 graph 上相連的可行車邊；graphRevision 與 graph 相符；
@@ -24,6 +24,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import v12_world_common as C  # noqa: E402
+from verify_v14_water import check_water_extras  # noqa: E402
+from verify_v14_events import check_water_events  # noqa: E402
 
 DRIVABLE = {'tertiary', 'residential', 'unclassified', 'living_street', 'service'}
 HAMASEN_OSM_URLS = {
@@ -41,7 +43,7 @@ REQUIRED_VENUES = {'track': 0, 'infield': 0, 'basketball-w': 4, 'basketball-e': 
 REQUIRED_NPCS = ['lifeguard-sea', 'marine-clerk', 'surf-coach', 'sail-student', 'bus-driver-campus', 'bus-driver-orange', 'runner-1', 'swimmer-1', 'swimmer-2', 'gym-1', 'gym-2']
 REQUIRED_EVENTS = ['ev-surf-class', 'ev-sail-regatta']
 MIN_TURN = 9.0
-FILES = {'sea': 'sea.json', 'bus': 'bus-routes.json', 'sports': 'sports.json', 'fitness': 'interiors/fitness.json', 'registry': 'v12-sources.json',
+FILES = {'waterEvents': 'water-events.json', 'collection': 'collection.json', 'sea': 'sea.json', 'bus': 'bus-routes.json', 'sports': 'sports.json', 'fitness': 'interiors/fitness.json', 'registry': 'v12-sources.json',
          'npcs': 'npcs.json', 'zones': 'story-zones.json', 'graph': 'walkthrough/outdoor-graph.json'}
 
 
@@ -50,7 +52,7 @@ def load() -> dict:
     for key, name in FILES.items():
         path = C.DATA / name
         if not path.exists():
-            raise FileNotFoundError(f'找不到 public/data/{name}；請依序執行 apply_v12_sea.py、apply_v12_bus.py、apply_v12_sports.py、apply_v12_sea_events.py')
+            raise FileNotFoundError(f'找不到 public/data/{name}；請依序執行 apply_v12_sea.py、apply_v12_bus.py、apply_v12_sports.py、apply_v12_sea_events.py、apply_v14_water_events.py')
         out[key] = json.loads(path.read_text(encoding='utf-8'))
     try:
         out['gymBoxes'] = C.solid_boxes('gym')
@@ -76,7 +78,7 @@ def check_sources(doc, label: str, errors: list[str], registry_ids: set[str]):
                     errors.append(f'{where}：來源 {url!r} 不是核准的網址')
             for sid in node.get('sourceIds', []) if isinstance(node.get('sourceIds'), list) else []:
                 if sid not in C.SOURCE_BY_ID or sid not in registry_ids:
-                    errors.append(f'{where}：來源代號 {sid!r} 不在 S1–S14 的登錄裡')
+                    errors.append(f'{where}：來源代號 {sid!r} 不在來源登錄裡')
             for f in node.get('sourceFiles', []):
                 if not (isinstance(f, str) and f.startswith('data/sources/') and '..' not in f and (C.ROOT / f).is_file()):
                     errors.append(f'{where}：本機來源 {f!r} 必須是存在的 data/sources/** 檔案')
@@ -107,7 +109,7 @@ def check_registry(reg, errors: list[str]) -> set[str]:
     rows = reg.get('sources', []) if isinstance(reg, dict) else []
     ids = {r.get('id') for r in rows}
     if ids != set(C.SOURCE_BY_ID):
-        errors.append(f'v12-sources.json 的來源代號應為 S1–S14，實際是 {sorted(str(i) for i in ids)}')
+        errors.append(f'v12-sources.json 的來源代號應與 v12_world_common.SOURCES 相同，實際是 {sorted(str(i) for i in ids)}')
     for r in rows:
         canonical = C.SOURCE_BY_ID.get(r.get('id'))
         if canonical and r.get('url') != canonical.get('url'):
@@ -120,7 +122,7 @@ def check_registry(reg, errors: list[str]) -> set[str]:
     return ids
 
 
-def check_points(points, n: int, label: str, errors: list[str]):
+def check_points(points, n: int, label: str, errors: list[str], bounds=C.PLAY_BOUNDS):
     if not isinstance(points, list) or not points:
         errors.append(f'{label}：沒有點')
         return
@@ -128,8 +130,9 @@ def check_points(points, n: int, label: str, errors: list[str]):
         if not finite_point(p, n):
             errors.append(f'{label}：點 {p!r} 不是有限的 {n} 維座標')
             return
-        if not C.in_bounds(p[0], p[-1]):
-            errors.append(f'{label}：點 {p} 在 PLAY_BOUNDS 之外')
+        if not C.in_bounds(p[0], p[-1], bounds):
+            name = 'WORLD_BOUNDS' if bounds == C.WORLD_BOUNDS else 'PLAY_BOUNDS'
+            errors.append(f'{label}：點 {p} 在 {name} 之外')
             return
 
 
@@ -145,7 +148,9 @@ def check_sea(sea, zones, errors: list[str]):
     water_ids = set(bodies)
     for bid, b in bodies.items():
         need_binding(b, f'sea 水域 {bid}', errors)
-        errors.extend(C.polygon_problems(b.get('polygon'), f'sea 水域 {bid}'))
+        at_sea = b.get('kind') == 'sea'
+        errors.extend(C.polygon_problems(b.get('polygon'), f'sea 水域 {bid}',
+                      C.SEA_BOUNDS if at_sea else C.PLAY_BOUNDS, bounds_name='SEA_BOUNDS' if at_sea else 'PLAY_BOUNDS'))
         if b.get('kind') != ('sea' if bid == 'sea-swim' else 'pool'):
             errors.append(f'sea 水域 {bid}：kind 不對')
         if not isinstance(b.get('surfaceY'), (int, float)):
@@ -153,7 +158,7 @@ def check_sea(sea, zones, errors: list[str]):
         for key in ('entryPoints', 'exitPoints', 'safeReturnPoints'):
             check_points(b.get(key), 3, f'sea 水域 {bid}.{key}', errors)
         for i, path in enumerate(b.get('rescuePaths', [])):
-            check_points(path, 3, f'sea 水域 {bid}.rescuePaths[{i}]', errors)
+            check_points(path, 3, f'sea 水域 {bid}.rescuePaths[{i}]', errors, C.WORLD_BOUNDS if at_sea else C.PLAY_BOUNDS)
         if isinstance(b.get('polygon'), list) and len(b['polygon']) >= 3:
             for p in b.get('entryPoints') or []:
                 if finite_point(p, 3) and (C.in_poly(xz(p), b['polygon']) or C.dist_point_poly(xz(p), b['polygon']) > 3.0):
@@ -165,7 +170,7 @@ def check_sea(sea, zones, errors: list[str]):
     hazards = sea.get('hazards', [])
     for h in hazards:
         need_binding(h, f'sea 禁入區 {h.get("id")}', errors)
-        errors.extend(C.polygon_problems(h.get('polygon'), f'sea 禁入區 {h.get("id")}'))
+        errors.extend(C.polygon_problems(h.get('polygon'), f'sea 禁入區 {h.get("id")}', C.WORLD_BOUNDS, bounds_name='WORLD_BOUNDS'))
     if len(errors) > before:
         return   # 基本形狀有錯時，後面的相對位置檢查沒有意義
     if C.polys_overlap(swim, beach):
@@ -182,7 +187,7 @@ def check_sea(sea, zones, errors: list[str]):
     # buoys 是 runtime 直接讀的 P3 陣列；來源與依據記在 buoyBoundary。
     buoys = sea.get('buoys')
     need_binding(sea.get('buoyBoundary', {}), 'sea 浮球（buoyBoundary）', errors)
-    check_points(buoys, 3, 'sea 浮球', errors)
+    check_points(buoys, 3, 'sea 浮球', errors, C.WORLD_BOUNDS)
     if not isinstance(buoys, list) or len(buoys) < 8:
         errors.append('sea：浮球至少 8 顆')
         buoys = []
@@ -207,9 +212,10 @@ def check_sea(sea, zones, errors: list[str]):
     for r in routes:
         rid = r.get('id')
         need_binding(r, f'sea 航線 {rid}', errors)
-        problems = C.polygon_problems(r.get('corridor'), f'sea 航線 {rid} corridor')
+        margin_box = [v + (C.SEA_MARGIN if i < 2 else -C.SEA_MARGIN) for i, v in enumerate(C.SEA_BOUNDS)]
+        problems = C.polygon_problems(r.get('corridor'), f'sea 航線 {rid} corridor', margin_box, bounds_name='SEA_BOUNDS')
         errors.extend(problems)
-        check_points(r.get('waypoints'), 2, f'sea 航線 {rid} 航點', errors)
+        check_points(r.get('waypoints'), 2, f'sea 航線 {rid} 航點', errors, C.WORLD_BOUNDS)
         check_points([r.get('launchPoint'), r.get('returnPoint')], 3, f'sea 航線 {rid} 下水點', errors)
         if r.get('waterId') not in water_ids:
             errors.append(f'sea 航線 {rid}：waterId {r.get("waterId")!r} 不存在')
@@ -249,7 +255,7 @@ def check_sea(sea, zones, errors: list[str]):
         errors.append(f'sea：帆船賽觀賞點 {show.get("viewingAnchorId")!r} 不是 story-zones.json 的 zone')
     need_binding(sea.get('sailingViewPoint', {}), 'sea 帆船觀賞點', errors)
     for b in boats:
-        check_points(b.get('path'), 3, f'sea 帆船 {b.get("id")} 航線', errors)
+        check_points(b.get('path'), 3, f'sea 帆船 {b.get("id")} 航線', errors, C.WORLD_BOUNDS)
         if not (isinstance(b.get('startProgress'), (int, float)) and 0 <= b['startProgress'] < 1):
             errors.append(f'sea 帆船 {b.get("id")}：startProgress 必須在 [0, 1)')
         for p in b.get('path') or []:
@@ -705,7 +711,7 @@ def verify(d: dict) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
     registry_ids = check_registry(d['registry'], errors)
-    for key in ('sea', 'bus', 'sports', 'fitness'):
+    for key in ('sea', 'bus', 'sports', 'fitness', 'waterEvents'):
         check_sources(d[key], key, errors, registry_ids)
     for e in d['npcs'].get('events', []):
         if e.get('id') in REQUIRED_EVENTS:
@@ -734,6 +740,8 @@ def verify(d: dict) -> tuple[list[str], list[str]]:
         for l in r['legs']:
             if any(i not in blocks for i in l.get('narrowSectionIds',[])):errors.append('bus：narrowSectionIds 引用不存在')
     check_sea(d['sea'], d['zones'], errors)
+    check_water_extras(d['sea'], C.standing_context()[0], errors)
+    errors.extend(check_water_events(d['waterEvents'], d['sea'], d['npcs'], d['collection']))
     check_bus(d['bus'], d['graph'], errors, warnings)
     check_sports(d['sports'], d['fitness'], d['sea'], d.get('gymBoxes'), errors, warnings)
     check_story(d['npcs'], d['zones'], d['sea'], d['bus'], errors)
@@ -756,7 +764,7 @@ def main():
         print(f'\nv12 世界資料：{len(errors)} 個錯誤、{len(warnings)} 則警告', file=sys.stderr)
         sys.exit(1)
     sea, bus, sports = d['sea'], d['bus'], d['sports']
-    print(f'v12 世界資料 OK：水域 {len(sea["waterBodies"])}、航線 {len(sea["waterRoutes"])}、帆船 {len(sea["sailingShow"]["boats"])}；'
+    print(f'v12 世界資料 OK：水域 {len(sea["waterBodies"])}、舊航線 {len(sea["waterRoutes"])}、v14 航道 {len(sea["seaV14"]["routes"])}、海上 POI {len(sea["waterPois"])}、帆船 {len(sea["sailingShow"]["boats"])}；'
           f'站 {len(bus["stops"])}、路線 {len(bus["routes"])}；場地 {len(sports["facilities"])}、計時 {len(sports["courses"])}、器材 {len(sports["equipment"])}；警告 {len(warnings)} 則')
 
 

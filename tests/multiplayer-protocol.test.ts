@@ -3,7 +3,7 @@ import fc from 'fast-check';
 import { cleanNickname } from '../src/story/collection';
 import {
   createInvite, createResumeToken, decode, encode, inviteFragment, INVITE_TTL_MS, MAX_BYTES, MAX_SAMPLES,
-  parseInviteFragment, roomCode, roomDigest, validInvite, validInviteFormat, VERSION,
+  parseInviteFragment, roomCode, roomDigest, validInvite, validInviteFormat, VERSION, normalizeSample,
   type Message, type Profile, type Sample,
 } from '../src/multiplayer/protocol';
 import { relayRoomUrl } from '../src/multiplayer/ws-transport';
@@ -69,11 +69,12 @@ describe('multiplayer wire protocol', () => {
 
   it('enforces physical bounds including the fitness studio and Hamasen', () => {
     const withPosition = (p: unknown) => decode(JSON.stringify({ kind: 'pose', epoch: 0, samples: [{ ...sample, p }] }));
-    for (const p of [[-23.8, -30, 189.94], [-700, 0, -1060], [1000, 190, 744]]) expect(withPosition(p)).not.toBeNull();
-    for (const p of [[1001, 0, 0], [0, 0, 745], [0, Infinity, 0], [0, 260, 0], [0, null, 0], [1, 2], '0,0,0']) {
+    for (const p of [[-23.8, -30, 189.94], [-700, 0, -1060], [-880, -0.6, 100], [1000, 190, 744]]) expect(withPosition(p)).not.toBeNull();
+    for (const p of [[1001, 0, 0], [-881, -0.6, 0], [0, 0, 745], [0, Infinity, 0], [0, 260, 0], [0, null, 0], [1, 2], '0,0,0']) {
       expect(withPosition(p)).toBeNull();
     }
     expect(decode('{"kind":"pose","epoch":0,"samples":[{"t":0,"p":[1e999,0,0],"yaw":0}]}')).toBeNull();
+    expect(normalizeSample({ ...sample, p: [-860, -0.6, 0], mode: 'sail', anim: 'sit' })).toMatchObject({ mode: 'sail', anim: 'sit' });
   });
 
   it('checks byte length before parsing and caps roster and sample counts', () => {

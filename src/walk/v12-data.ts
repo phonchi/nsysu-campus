@@ -1,9 +1,13 @@
+import {parseWaterEventData} from './water-event-data';
+import type {WaterEventsData} from '../world/water-event-types';
+import {parseSeaExtras} from './water-v14-data';
+import type {SeaExtras} from '../world/water-v14-types';
 import {PLAY_BOUNDS} from '../world/terrain';
 import {boardingIssue} from './bus';
 import {validLanding} from './v12-geometry';
 import type {SeaCenter,SeaData,SportsData,FitnessData,WaterBodySpec,WaterRouteSpec,TimedCourse,P3} from '../world/v12-types';
 import type {BusData,BusRouteSpec} from './bus-types';
-export interface V12Data {sea?:SeaData;bus?:BusData;sports?:SportsData;fitness?:FitnessData;issues:string[]}
+export interface V12Data {sea?:SeaData;seaExtras?:SeaExtras;waterEvents?:WaterEventsData;bus?:BusData;sports?:SportsData;fitness?:FitnessData;issues:string[]}
 const object=(v:unknown):v is Record<string,any>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const point=(v:any,n=3)=>Array.isArray(v)&&v.length===n&&v.every(Number.isFinite);
 const position=(v:any):P3|undefined=>point(v)?v:point(v?.position)?v.position:undefined;
@@ -57,6 +61,31 @@ export function parseV12(kind:'sea'|'bus'|'sports'|'fitness',raw:unknown):SeaDat
  const scenes=list(raw,'scenes','interiors');if(scenes.some((s:any)=>!s.id||!points(s.polygon,2,3)||!Number.isFinite(s.floorY)||!point(s.exitPoint)||!Array.isArray(s.equipment)||!s.equipment.every(equipment)))throw Error('fitness: 無效室內場景');return {scenes};
 }
 export async function loadV12Data(asset:(p:string)=>string,request:typeof fetch=fetch):Promise<V12Data>{
- const result:V12Data={issues:[]},paths={sea:'sea.json',bus:'bus-routes.json',sports:'sports.json',fitness:'interiors/fitness.json'};
- await Promise.all(Object.entries(paths).map(async([key,path])=>{try{const response=await request(asset('data/'+path));if(response.status===404)return;if(!response.ok)throw Error(`HTTP ${response.status}`);const value=parseV12(key as keyof typeof paths,await response.json());Object.assign(result,{[key]:value});}catch(error){result.issues.push(`${path}: ${String(error)}`);}}));return result;
+ const result:V12Data={issues:[]},paths={sea:'sea.json',waterEvents:'water-events.json',bus:'bus-routes.json',sports:'sports.json',fitness:'interiors/fitness.json'};
+ await Promise.all(Object.entries(paths).map(async ([key, path]) => {
+  try {
+   const response = await request(asset('data/' + path));
+   if (response.status === 404) return;
+   if (!response.ok) throw Error(`HTTP ${response.status}`);
+   const raw: unknown = await response.json();
+   if (key === 'waterEvents') {
+    const parsed = parseWaterEventData(raw);
+    result.waterEvents = parsed.data;
+    result.issues.push(...parsed.issues);
+    return;
+   }
+   const value = parseV12(key as Parameters<typeof parseV12>[0], raw);
+   Object.assign(result, {[key]: value});
+   if (key === 'sea') {
+    // Use the same response so a cached v12/v13 data file can still load on its own.
+    result.seaExtras = parseSeaExtras(raw);
+    if (object(raw) && Object.hasOwn(raw, 'seaV14')) {
+     result.issues.push(...result.seaExtras.issues.map(issue => `sea.json: ${issue}`));
+    }
+   }
+  } catch (error) {
+   result.issues.push(`${path}: ${String(error)}`);
+  }
+ }));
+ return result;
 }

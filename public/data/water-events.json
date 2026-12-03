@@ -1,0 +1,1060 @@
+{
+ "version": 1,
+ "generatedBy": "tools/apply_v14_water_events.py",
+ "copy": "artifacts/v14/copy/water-events-copy.json",
+ "scheduler": {
+  "rollEveryS": 45,
+  "chance": 0.4,
+  "globalCooldownS": 150,
+  "eventCooldownS": 600,
+  "offerTtlS": 60
+ },
+ "courses": [
+  {
+   "id": "wc-sup",
+   "craft": "sup",
+   "startPoi": "poi-start-sup",
+   "gates": [
+    {
+     "id": "g1",
+     "a": [
+      -506.0,
+      -67.0
+     ],
+     "b": [
+      -494.0,
+      -67.0
+     ],
+     "direction": [
+      0,
+      -1
+     ]
+    },
+    {
+     "id": "g2",
+     "a": [
+      -528.0,
+      -89.0
+     ],
+     "b": [
+      -528.0,
+      -101.0
+     ],
+     "direction": [
+      -1,
+      0
+     ]
+    },
+    {
+     "id": "g3",
+     "a": [
+      -550.0,
+      -67.0
+     ],
+     "b": [
+      -562.0,
+      -67.0
+     ],
+     "direction": [
+      0,
+      1
+     ]
+    },
+    {
+     "id": "g4",
+     "a": [
+      -528.0,
+      -45.0
+     ],
+     "b": [
+      -528.0,
+      -33.0
+     ],
+     "direction": [
+      1,
+      0
+     ]
+    }
+   ],
+   "sequence": [
+    "g1",
+    "g2",
+    "g3",
+    "g4",
+    "g1"
+   ],
+   "timeoutS": 180
+  },
+  {
+   "id": "wc-kayak",
+   "craft": "kayak",
+   "startPoi": "poi-start-kayak",
+   "gates": [
+    {
+     "id": "g1",
+     "a": [
+      -621.0,
+      -217.0
+     ],
+     "b": [
+      -607.0,
+      -217.0
+     ],
+     "direction": [
+      0,
+      -1
+     ]
+    },
+    {
+     "id": "g2",
+     "a": [
+      -648.0,
+      -244.0
+     ],
+     "b": [
+      -648.0,
+      -258.0
+     ],
+     "direction": [
+      -1,
+      0
+     ]
+    },
+    {
+     "id": "g3",
+     "a": [
+      -675.0,
+      -217.0
+     ],
+     "b": [
+      -689.0,
+      -217.0
+     ],
+     "direction": [
+      0,
+      1
+     ]
+    },
+    {
+     "id": "g4",
+     "a": [
+      -648.0,
+      -190.0
+     ],
+     "b": [
+      -648.0,
+      -176.0
+     ],
+     "direction": [
+      1,
+      0
+     ]
+    }
+   ],
+   "sequence": [
+    "g1",
+    "g2",
+    "g3",
+    "g4",
+    "g1"
+   ],
+   "timeoutS": 180
+  },
+  {
+   "id": "wc-sail",
+   "craft": "sail",
+   "startPoi": "poi-start-sail",
+   "gates": [
+    {
+     "id": "g1",
+     "a": [
+      -808.0,
+      -252.0
+     ],
+     "b": [
+      -792.0,
+      -252.0
+     ],
+     "direction": [
+      0,
+      -1
+     ]
+    },
+    {
+     "id": "g2",
+     "a": [
+      -831.0,
+      -275.0
+     ],
+     "b": [
+      -831.0,
+      -291.0
+     ],
+     "direction": [
+      -1,
+      0
+     ]
+    },
+    {
+     "id": "g3",
+     "a": [
+      -854.0,
+      -252.0
+     ],
+     "b": [
+      -870.0,
+      -252.0
+     ],
+     "direction": [
+      0,
+      1
+     ]
+    },
+    {
+     "id": "g4",
+     "a": [
+      -831.0,
+      -229.0
+     ],
+     "b": [
+      -831.0,
+      -213.0
+     ],
+     "direction": [
+      1,
+      0
+     ]
+    }
+   ],
+   "sequence": [
+    "g1",
+    "g2",
+    "g3",
+    "g4",
+    "g1"
+   ],
+   "timeoutS": 180
+  }
+ ],
+ "events": [
+  {
+   "id": "we-buoy-race-sup",
+   "category": "buoy-race",
+   "title": "海上繞標計時賽（立式划槳）",
+   "label": "情境活動",
+   "venue": "water",
+   "trigger": {
+    "kind": "poi",
+    "poi": "poi-start-sup"
+   },
+   "when": [
+    "day",
+    "sunset"
+   ],
+   "crafts": [
+    "sup"
+   ],
+   "sea": {
+    "maxWaveM": 1
+   },
+   "steps": [
+    {
+     "kind": "gates",
+     "course": "wc-sup",
+     "text": "依序穿過所有立式划槳計時門。"
+    }
+   ],
+   "timeoutS": 180,
+   "cooldownS": 600,
+   "repeatable": true,
+   "lines": {
+    "offer": "要開始立式划槳繞標計時賽嗎？",
+    "start": "計時開始，依序穿過海上計時門吧。",
+    "done": "衝線完成，這次的立式划槳秒數記下來了。",
+    "cancel": {
+     "recall": "已啟動救生員召回，這次繞標計時先結束。",
+     "night": "入夜後海域關閉，這次繞標計時先暫停。",
+     "sea": "海況轉差暫停開放，這次繞標計時已取消。",
+     "leave": "已離開賽道或換船，想跑隨時能回起點。",
+     "timeout": "超過計時上限了，回起點再挑戰一次吧。"
+    }
+   },
+   "journal": {
+    "title": "海上繞標計時賽：立式划槳",
+    "text": "在西子灣外海划完一趟立式划槳繞標計時。",
+    "reward": "立式划槳繞標紀錄"
+   },
+   "named": [],
+   "basis": "schematic",
+   "designNote": "活動位置與挑戰流程為遊戲設定。",
+   "sources": [],
+   "sourceIds": [
+    "S15"
+   ],
+   "sourceFiles": [
+    "data/sources/sea/ocean-sport-experience-2021.pdf"
+   ]
+  },
+  {
+   "id": "we-buoy-race-kayak",
+   "category": "buoy-race",
+   "title": "海上繞標計時賽（獨木舟）",
+   "label": "情境活動",
+   "venue": "water",
+   "trigger": {
+    "kind": "poi",
+    "poi": "poi-start-kayak"
+   },
+   "when": [
+    "day",
+    "sunset"
+   ],
+   "crafts": [
+    "kayak"
+   ],
+   "sea": {
+    "maxWaveM": 1
+   },
+   "steps": [
+    {
+     "kind": "gates",
+     "course": "wc-kayak",
+     "text": "依序穿過所有獨木舟計時門。"
+    }
+   ],
+   "timeoutS": 180,
+   "cooldownS": 600,
+   "repeatable": true,
+   "lines": {
+    "offer": "要開始獨木舟繞標計時賽嗎？",
+    "start": "獨木舟繞標開始，抓穩節奏依序過門吧。",
+    "done": "順利完賽，這趟獨木舟繞標成績已記下。",
+    "cancel": {
+     "recall": "已啟動救生員召回，這次獨木舟計時取消。",
+     "night": "天黑海域關閉，獨木舟繞標先告一段落。",
+     "sea": "海況轉差暫停開放，獨木舟計時已取消。",
+     "leave": "已離開航道或返岸，隨時能回起點重跑。",
+     "timeout": "超過計時上限了，調整節奏再來跑一趟吧。"
+    }
+   },
+   "journal": {
+    "title": "海上繞標計時賽：獨木舟",
+    "text": "划著獨木舟在西子灣外海完成一趟繞標計時。",
+    "reward": "獨木舟繞標紀錄"
+   },
+   "named": [],
+   "basis": "schematic",
+   "designNote": "活動位置與挑戰流程為遊戲設定。",
+   "sources": [],
+   "sourceIds": [
+    "S15"
+   ],
+   "sourceFiles": [
+    "data/sources/sea/ocean-sport-experience-2021.pdf"
+   ]
+  },
+  {
+   "id": "we-buoy-race-sail",
+   "category": "buoy-race",
+   "title": "海上繞標計時賽（帆船）",
+   "label": "情境活動",
+   "venue": "water",
+   "trigger": {
+    "kind": "poi",
+    "poi": "poi-start-sail"
+   },
+   "when": [
+    "day",
+    "sunset"
+   ],
+   "crafts": [
+    "sail"
+   ],
+   "sea": {
+    "maxWaveM": 1
+   },
+   "steps": [
+    {
+     "kind": "gates",
+     "course": "wc-sail",
+     "text": "順著風向，依序穿過所有帆船計時門。"
+    }
+   ],
+   "timeoutS": 180,
+   "cooldownS": 600,
+   "repeatable": true,
+   "lines": {
+    "offer": "要開始帆船繞標計時賽嗎？",
+    "start": "帆船繞標開始，順著今日風向快轉過門吧。",
+    "done": "衝線完成，順風轉向的節奏抓得不錯喔。",
+    "cancel": {
+     "recall": "已啟動救生員召回，這次帆船計時先結束。",
+     "night": "入夜海域關閉，帆船繞標計時先暫停。",
+     "sea": "海況轉差暫停開放，帆船繞標計時已取消。",
+     "leave": "已離開賽道或返岸，隨時能回起點再挑戰。",
+     "timeout": "超過計時上限了，看準風向再試一次吧。"
+    }
+   },
+   "journal": {
+    "title": "海上繞標計時賽：帆船",
+    "text": "駕駛帆船在西子灣外海完成一趟繞標計時。",
+    "reward": "帆船繞標紀錄"
+   },
+   "named": [],
+   "basis": "schematic",
+   "designNote": "活動位置與挑戰流程為遊戲設定。",
+   "sources": [],
+   "sourceIds": [
+    "S15"
+   ],
+   "sourceFiles": [
+    "data/sources/sea/ocean-sport-experience-2021.pdf"
+   ]
+  },
+  {
+   "id": "we-sunset-chase",
+   "category": "sunset-chase",
+   "title": "西子灣夕陽追日",
+   "label": "情境活動",
+   "venue": "water",
+   "trigger": {
+    "kind": "poi",
+    "poi": "poi-rest-platform"
+   },
+   "when": [
+    "sunset"
+   ],
+   "crafts": [
+    "kayak",
+    "sail"
+   ],
+   "sea": {
+    "maxWaveM": 1
+   },
+   "steps": [
+    {
+     "kind": "reach",
+     "poi": "poi-sunset",
+     "radius": 14,
+     "text": "航向夕陽觀測浮標。"
+    },
+    {
+     "kind": "hold",
+     "poi": "poi-sunset",
+     "radius": 14,
+     "seconds": 15,
+     "maxSpeed": 0.55,
+     "facing": [
+      -1,
+      0
+     ],
+     "toleranceDeg": 25,
+     "text": "停在浮標旁，將船頭朝西欣賞西灣落日。"
+    }
+   ],
+   "timeoutS": 240,
+   "cooldownS": 600,
+   "repeatable": true,
+   "lines": {
+    "offer": "夕陽把海面染金了，要去浮標看落日嗎？",
+    "start": "趁太陽還沒沉下海面，往夕陽觀測浮標前進。",
+    "done": "把西灣落日收進眼底了，這就是中山的傍晚。",
+    "cancel": {
+     "recall": "救生員啟動召回，下次傍晚再出海追日吧。",
+     "night": "太陽下山入夜了，下次黃昏再出海看落日。",
+     "sea": "時段或海況不符，這次夕陽追日先取消了。",
+     "leave": "已返回岸邊或換船，下次傍晚再來看夕陽。",
+     "timeout": "天色漸暗超過時間，下次早點出發追日吧。"
+    }
+   },
+   "journal": {
+    "title": "西子灣海上追日",
+    "text": "傍晚划到夕陽觀測浮標，朝西看了西灣落日。",
+    "reward": "西灣海上夕照見聞"
+   },
+   "named": [],
+   "basis": "schematic",
+   "designNote": "活動位置與挑戰流程為遊戲設定。",
+   "sources": [
+    "https://news.nsysu.edu.tw/p/406-1120-247014.php"
+   ],
+   "sourceIds": [
+    "S12"
+   ]
+  },
+  {
+   "id": "we-cape-cleanup",
+   "category": "cape-cleanup",
+   "title": "北岬淨海（情境活動）",
+   "label": "情境活動",
+   "venue": "water",
+   "trigger": {
+    "kind": "poi",
+    "poi": "poi-cape-cleanup"
+   },
+   "when": [
+    "day",
+    "sunset"
+   ],
+   "crafts": [
+    "kayak",
+    "sail"
+   ],
+   "sea": {
+    "maxWaveM": 1
+   },
+   "steps": [
+    {
+     "kind": "collect",
+     "zone": [
+      [
+       -590,
+       -448
+      ],
+      [
+       -540,
+       -448
+      ],
+      [
+       -540,
+       -402
+      ],
+      [
+       -590,
+       -402
+      ]
+     ],
+     "count": 5,
+     "pickupM": 4,
+     "item": "litter",
+     "seed": "daily",
+     "text": "靠近海面漂浮物按互動鍵，收集海廢。"
+    },
+    {
+     "kind": "reach",
+     "poi": "poi-recycle-raft",
+     "radius": 6,
+     "carrying": true,
+     "text": "把收集的海廢帶回下水灣回收浮台交付。"
+    }
+   ],
+   "timeoutS": 600,
+   "cooldownS": 600,
+   "repeatable": true,
+   "lines": {
+    "offer": "北岬海域有情境淨海活動，要一起清海廢嗎？",
+    "start": "先撈起海面漂浮物，再帶回下水灣回收浮台。",
+    "done": "海廢已放上回收浮台，謝謝你一起守護海域。",
+    "cancel": {
+     "recall": "救生員召回返岸，這次北岬淨海先中止。",
+     "night": "天黑海域關閉，北岬淨海情境活動先暫停。",
+     "sea": "海況轉差暫停開放，這次淨海先告一段落。",
+     "leave": "已提前返岸或換船，下次出海再一起淨海。",
+     "timeout": "超過活動時間了，下次再來完成淨海吧。"
+    }
+   },
+   "journal": {
+    "title": "北岬淨海情境活動",
+    "text": "體驗北岬淨海情境活動，將海廢送回回收浮台。",
+    "reward": "北岬淨海見聞"
+   },
+   "named": [
+    "北岬淨海"
+   ],
+   "basis": "schematic",
+   "designNote": "活動位置與挑戰流程為遊戲設定。",
+   "sources": [],
+   "sourceIds": [
+    "S16"
+   ],
+   "sourceFiles": [
+    "data/sources/sea/north-cape-cleanup-consent-2026.pdf"
+   ]
+  },
+  {
+   "id": "we-regatta-escort",
+   "category": "regatta-escort",
+   "title": "帆船賽伴航（情境重現）",
+   "label": "情境重現",
+   "venue": "water",
+   "trigger": {
+    "kind": "poi",
+    "poi": "poi-regatta-ring"
+   },
+   "when": [
+    "day",
+    "sunset"
+   ],
+   "crafts": [
+    "sup",
+    "kayak",
+    "sail"
+   ],
+   "sea": {
+    "maxWaveM": 1
+   },
+   "requires": {
+    "show": "sail-regatta-2025"
+   },
+   "steps": [
+    {
+     "kind": "follow",
+     "target": {
+      "show": "sail-regatta-2025",
+      "boat": "nearest"
+     },
+     "minM": 16,
+     "maxM": 65,
+     "seconds": 25,
+     "graceS": 4,
+     "outside": "regatta-course",
+     "text": "留在賽區外側，跟著帆船隊穩定伴航。"
+    }
+   ],
+   "timeoutS": 240,
+   "cooldownS": 600,
+   "repeatable": true,
+   "lines": {
+    "offer": "臺日風帆友誼賽正在外海重現，要去伴航嗎？",
+    "start": "留在賽區外側跟著船隊航行，別闖進賽道內。",
+    "done": "近距離看完帆船隊乘風繞標，臨場感十足。",
+    "cancel": {
+     "recall": "已啟動救生員召回，這次伴航先結束了。",
+     "night": "入夜後海域關閉，帆船賽伴航先暫停。",
+     "sea": "海況不適合開賽，這次帆船賽伴航已取消。",
+     "leave": "離開伴航範圍或返岸了，待會還能再繞過去。",
+     "timeout": "超過伴航時間了，想看比賽隨時能再過來。"
+    }
+   },
+   "journal": {
+    "title": "海上伴航看帆船賽",
+    "text": "在帆船賽區外側伴航，重溫臺日風帆友誼賽。",
+    "reward": "帆船賽伴航見聞"
+   },
+   "named": [],
+   "basis": "schematic",
+   "designNote": "活動位置與挑戰流程為遊戲設定。",
+   "sources": [
+    "https://www.1111.com.tw/news/160002/amp/"
+   ],
+   "sourceIds": [
+    "S7"
+   ]
+  },
+  {
+   "id": "we-wave-quiz",
+   "category": "wave-quiz",
+   "title": "海象安全快問答",
+   "label": "情境活動",
+   "venue": "shore",
+   "trigger": {
+    "kind": "anchor",
+    "anchor": "lifeguard-chair",
+    "radius": 5
+   },
+   "when": [
+    "day",
+    "sunset",
+    "night"
+   ],
+   "sea": {
+    "closedOnly": true
+   },
+   "steps": [
+    {
+     "kind": "quiz",
+     "need": 2,
+     "text": "在救生員椅旁完成三題海象安全問答。",
+     "questions": [
+      {
+       "q": "浪高達一公尺以上未滿兩公尺時，可開放哪項？",
+       "options": [
+        "一般海泳與獨木舟",
+        "衝浪與訓練活動",
+        "全部水上活動照常"
+       ],
+       "answer": 1,
+       "explain": "浪高一公尺以上僅開放衝浪與訓練活動。",
+       "sourceIds": [
+        "S1"
+       ]
+      },
+      {
+       "q": "遇上海上颱風警報、打雷或浪高兩公尺怎麼辦？",
+       "options": [
+        "全面停止活動離場",
+        "改到泳區靠岸邊游",
+        "穿救生衣就能繼續"
+       ],
+       "answer": 0,
+       "explain": "遇颱風警報、打雷或兩公尺大浪須全面停辦。",
+       "sourceIds": [
+        "S1"
+       ]
+      },
+      {
+       "q": "西子灣海域救生員可出動哪些載具救援？",
+       "options": [
+        "漁船與港口拖船",
+        "快艇與觀光遊艇",
+        "救生艇與水上摩托車"
+       ],
+       "answer": 2,
+       "explain": "專任救生員須能駕駛救生艇與水上摩托車救援。",
+       "sourceIds": [
+        "S4",
+        "S13"
+       ]
+      }
+     ]
+    }
+   ],
+   "timeoutS": 240,
+   "cooldownS": 600,
+   "repeatable": true,
+   "lines": {
+    "offer": "目前海域管制中，要做三題海象安全問答嗎？",
+    "start": "答完這三題海象安全規則，下次下水更安心。",
+    "done": "順利過關了，記熟這些海象規則才能平安出海。",
+    "cancel": {
+     "recall": "救生員有勤務要處理，問答稍後再繼續。",
+     "night": "時段已切換，想做海象問答再回來找救生員。",
+     "sea": "海況更新已開放，現在可以直接去借船下水。",
+     "leave": "走遠了就先暫停，想測驗再回救生員椅旁。",
+     "timeout": "作答超過時間了，隨時都能再來挑戰三題。"
+    }
+   },
+   "journal": {
+    "title": "西灣海象安全測驗",
+    "text": "在海域關閉時向救生員學了浪高與安全規則。",
+    "reward": "海象安全見聞"
+   },
+   "named": [],
+   "basis": "schematic",
+   "designNote": "活動位置與挑戰流程為遊戲設定。",
+   "sources": [
+    "https://news.nsysu.edu.tw/p/406-1120-271505.php"
+   ],
+   "sourceIds": [
+    "S1",
+    "S4",
+    "S13"
+   ],
+   "sourceFiles": [
+    "data/sources/sea/sea-center-rules-20250901.pdf",
+    "data/sources/sea/lifeguard-rules-20251002.pdf"
+   ]
+  },
+  {
+   "id": "we-ship-watch",
+   "category": "ship-watch",
+   "title": "新海研3號與港口遠景",
+   "label": "情境活動",
+   "venue": "water",
+   "trigger": {
+    "kind": "poi",
+    "poi": "poi-weather-buoy"
+   },
+   "when": [
+    "day",
+    "sunset"
+   ],
+   "crafts": [
+    "kayak",
+    "sail"
+   ],
+   "sea": {
+    "maxWaveM": 1
+   },
+   "requires": {
+    "landmark": "far-research-vessel"
+   },
+   "steps": [
+    {
+     "kind": "reach",
+     "poi": "poi-port-watch",
+     "radius": 14,
+     "text": "航向南側外海觀測點，與航道保持距離。"
+    },
+    {
+     "kind": "hold",
+     "poi": "poi-port-watch",
+     "radius": 14,
+     "seconds": 12,
+     "maxSpeed": 0.6,
+     "landmark": "far-research-vessel",
+     "text": "停在觀測點，遠望新海研3號與高雄燈塔。"
+    }
+   ],
+   "timeoutS": 240,
+   "cooldownS": 600,
+   "repeatable": true,
+   "lines": {
+    "offer": "遠方有新海研3號與外海貨輪，要去觀察嗎？",
+    "start": "前往南側外海觀測點，別越過警戒線進航道。",
+    "done": "新海研3號受中山大學管理營運，對岸是高雄燈塔。",
+    "cancel": {
+     "recall": "救生員啟動召回，這次外海觀察先結束。",
+     "night": "天黑海域關閉，外海船隻觀察先告一段落。",
+     "sea": "海況轉差暫停開放，這次觀察活動已取消。",
+     "leave": "已返岸或換船，下次出海再來看研究船吧。",
+     "timeout": "超過觀察時間了，下次再來遠望港口大船。"
+    }
+   },
+   "journal": {
+    "title": "遠望新海研3號與高雄燈塔",
+    "text": "外海遠望中山營運的新海研3號與旗津旗後高雄燈塔。",
+    "reward": "外海船隻觀察見聞"
+   },
+   "named": [
+    "新海研3號",
+    "高雄燈塔",
+    "旗津",
+    "旗後"
+   ],
+   "basis": "schematic",
+   "designNote": "活動位置與挑戰流程為遊戲設定。",
+   "sources": [
+    "https://or3.nsysu.edu.tw/index.php?option=module&lang=cht&task=showlist&id=268",
+    "https://takao.kcg.gov.tw/article/955"
+   ],
+   "sourceIds": [
+    "S17",
+    "S18"
+   ]
+  },
+  {
+   "id": "we-reef-view",
+   "category": "reef-view",
+   "title": "海看柴山海岸珊瑚礁",
+   "label": "情境活動",
+   "venue": "water",
+   "trigger": {
+    "kind": "poi",
+    "poi": "poi-cape-cleanup"
+   },
+   "when": [
+    "day",
+    "sunset"
+   ],
+   "crafts": [
+    "kayak",
+    "sail"
+   ],
+   "sea": {
+    "maxWaveM": 1
+   },
+   "steps": [
+    {
+     "kind": "reach",
+     "poi": "poi-north-reef",
+     "radius": 6,
+     "text": "航向柴山海岸觀測點，與礁岸保持安全距離。"
+    }
+   ],
+   "timeoutS": 240,
+   "cooldownS": 600,
+   "repeatable": true,
+   "lines": {
+    "offer": "往北划能從海上遠望柴山海岸，要去看看嗎？",
+    "start": "往北航向柴山海岸觀測點，別太靠近礁岩壁。",
+    "done": "看清柴山海岸的珊瑚礁岩岸了，記得遠觀安全。",
+    "cancel": {
+     "recall": "救生員啟動召回，這次柴山海岸觀察先結束。",
+     "night": "天黑海域關閉，柴山海岸觀察先告一段落。",
+     "sea": "海況轉差暫停開放，這次海岸觀察已取消。",
+     "leave": "已返航或換船，下次再往北看礁岩海岸吧。",
+     "timeout": "超過觀察時間了，下次再來遠望柴山海岸。"
+    },
+    "explain": [
+     "這裡從海上可以清楚看見柴山海岸的珊瑚礁岩。",
+     "柴山沿岸多處有崩塌與落石危機，切勿貼近岸壁。",
+     "待在海上觀測點遠遠欣賞地形，既清楚又安全。"
+    ]
+   },
+   "journal": {
+    "title": "海上遠望柴山海岸",
+    "text": "從海上觀測點看柴山海岸珊瑚礁，牢記落石風險。",
+    "reward": "柴山礁岸地質見聞"
+   },
+   "named": [
+    "柴山海岸"
+   ],
+   "basis": "schematic",
+   "designNote": "活動位置與挑戰流程為遊戲設定。",
+   "sources": [
+    "https://news.pts.org.tw/article/493787",
+    "https://e-info.org.tw/node/111726"
+   ],
+   "sourceIds": [
+    "S19",
+    "S20"
+   ]
+  },
+  {
+   "id": "we-lost-paddle",
+   "category": "random",
+   "title": "找回漂走的船槳",
+   "label": "情境活動",
+   "venue": "water",
+   "trigger": {
+    "kind": "random",
+    "weight": 1
+   },
+   "when": [
+    "day",
+    "sunset"
+   ],
+   "crafts": [
+    "sup",
+    "kayak",
+    "sail"
+   ],
+   "sea": {
+    "maxWaveM": 1
+   },
+   "steps": [
+    {
+     "kind": "collect",
+     "zone": [
+      [
+       -540,
+       -146
+      ],
+      [
+       -510,
+       -146
+      ],
+      [
+       -510,
+       -122
+      ],
+      [
+       -540,
+       -122
+      ]
+     ],
+     "count": 1,
+     "pickupM": 4,
+     "item": "paddle",
+     "seed": "daily",
+     "text": "靠近海面漂流的船槳，按互動鍵撈上船。"
+    },
+    {
+     "kind": "reach",
+     "poi": "poi-recycle-raft",
+     "radius": 6,
+     "carrying": true,
+     "text": "在限時內把船槳帶回下水灣回收浮台。"
+    }
+   ],
+   "timeoutS": 540,
+   "cooldownS": 600,
+   "repeatable": true,
+   "lines": {
+    "offer": "有支練習槳漂到外海了，能幫忙撈回來嗎？",
+    "start": "快去撈起漂流的船槳，帶回下水灣回收浮台。",
+    "done": "船槳順利送回浮台了，真是幫了一個大忙。",
+    "cancel": {
+     "recall": "救生員召回返岸，找槳先交給救生艇處理。",
+     "night": "天黑海域關閉，這次找槳活動先結束了。",
+     "sea": "海況轉差暫停開放，平安回岸最重要。",
+     "leave": "已返岸或換船，下次出海再幫忙留意海面。",
+     "timeout": "超過時間了，救生艇會接手回收漂流的船槳。"
+    }
+   },
+   "journal": {
+    "title": "幫忙找回漂走的船槳",
+    "text": "把漂到外海的練習槳撈回下水灣回收浮台。",
+    "reward": "海上尋槳見聞"
+   },
+   "named": [],
+   "basis": "schematic",
+   "designNote": "活動位置與挑戰流程為遊戲設定。",
+   "sources": [],
+   "sourceIds": []
+  },
+  {
+   "id": "we-rescue-drill",
+   "category": "random",
+   "title": "水中救生拖帶體驗",
+   "label": "情境活動",
+   "venue": "water",
+   "trigger": {
+    "kind": "random",
+    "weight": 1
+   },
+   "when": [
+    "day",
+    "sunset"
+   ],
+   "crafts": [
+    "swim"
+   ],
+   "sea": {
+    "maxWaveM": 1
+   },
+   "steps": [
+    {
+     "kind": "tow",
+     "from": [
+      -383,
+      160
+     ],
+     "to": "landing",
+     "radius": 3,
+     "speedFactor": 0.65,
+     "limitS": 150,
+     "text": "靠近練習假人接起，限時內穩定拖回指定岸口。"
+    }
+   ],
+   "timeoutS": 360,
+   "cooldownS": 600,
+   "repeatable": true,
+   "lines": {
+    "offer": "救生課假人漂在泳區海面，要練習拖帶回岸嗎？",
+    "start": "游近練習假人接起後，穩定把它拖回岸邊。",
+    "done": "順利把練習假人拖回岸口，體會到救生員的辛苦。",
+    "cancel": {
+     "recall": "已啟動救生員召回，這次拖帶練習先結束。",
+     "night": "入夜海域關閉，水中救生練習先告一段落。",
+     "sea": "海況轉差暫停開放，這次救生練習已取消。",
+     "leave": "已上岸或離開範圍，下次海泳再來練習吧。",
+     "timeout": "超過練習時限了，休息一下再來挑戰拖帶。"
+    }
+   },
+   "journal": {
+    "title": "水中救生拖帶體驗",
+    "text": "在西子灣泳區完成一次救生練習假人拖帶。",
+    "reward": "水中救生拖帶見聞"
+   },
+   "named": [],
+   "basis": "schematic",
+   "designNote": "活動位置與挑戰流程為遊戲設定。",
+   "sources": [
+    "https://news.nsysu.edu.tw/p/406-1120-271505.php"
+   ],
+   "sourceIds": [
+    "S4",
+    "S13"
+   ],
+   "sourceFiles": [
+    "data/sources/sea/lifeguard-rules-20251002.pdf"
+   ]
+  }
+ ],
+ "stamps": [
+  {
+   "id": "sea-voyager",
+   "rule": {
+    "doneAny": true
+   }
+  },
+  {
+   "id": "sea-master",
+   "rule": {
+    "doneAll": true
+   }
+  }
+ ]
+}

@@ -14,6 +14,10 @@ import type { Obstacle, SupportAt } from './walk/obstacles';
 import { PALETTE, FACULTY, BUILDING_FACULTY, surfaceOf, facadeTextures, patternTexture, boxUV, nightGlow, splitRoof, NIGHT_MATERIALS, NIGHT_FADE, FACADE_TILE } from './walk-materials';
 import { hamasenExteriors, hamasenPortalCanopy, hamasenStreetGround, tintHamasenGround, type HamasenExterior } from './world/hamasen-art';
 import type { TunnelProfile } from './world/tunnel-surface';
+import type { DecorBoat } from './world/water-v14-types';
+
+/** Outline used for both the sand mesh and the vegetation mask. */
+export const BEACH_POLYGON:Point2[]=[[-330,40],[-262,48],[-240,120],[-232,220],[-250,258],[-330,258]];
 
 const solid=(color:string,roughness=.82,extra:T.MeshStandardMaterialParameters={})=>new T.MeshStandardMaterial({color,roughness,...extra});
 interface Piece{position:T.Vector3;scale:T.Vector3;rotation?:T.Euler;}
@@ -171,8 +175,7 @@ export function decorateCampus(world:WalkWorld,structure:CampusStructure,terrain
   for(const {building} of han)cityOcc.polygon(building.polygon);
   for(const r of roads)cityOcc.line(r.points,r.width/2);
  }
- const shore=-232; // 西子灣: sand from the ground edge to here, south of the coastal hill
- const beach:Point2[]=[[-330,40],[-262,48],[-240,120],[shore,220],[-250,258],[-330,258]];occ.polygon(beach,0,4);
+ occ.polygon(BEACH_POLYGON,0,4);
  // Lawn: worn bands by paths and buildings, and the free-lawn mask for grass tufts (render/ground.ts).
  const mask=groundMask(occ.grid,occ.nx,occ.nz,occ.x0,occ.z0,occ.cell),free=mask.free;mask.free=(x,z)=>free(x,z)&&!inHamasen(x,z)&&allowed(x,z,.6);world.display.userData.groundMask=mask;
  world.display.userData.occupancy=cityOcc?{at:(x:number,z:number)=>inHamasen(x,z)?cityOcc.at(x,z):occ.at(x,z)}:occ;
@@ -221,7 +224,7 @@ export function decorateCampus(world:WalkWorld,structure:CampusStructure,terrain
  }
  // West: sand and shallow sea of 西子灣; the deep sea box is replaced by a two-tone plane.
  const shapeOf=(pts:Point2[])=>new T.Shape(pts.map(([x,z])=>new T.Vector2(x,-z)));
- const sand=new T.Mesh(new T.ShapeGeometry(shapeOf(beach)),textured(tex.sand,'#ffffff',1));sand.rotation.x=-Math.PI/2;sand.position.y=-.045;sand.receiveShadow=true;boxUV(sand.geometry,undefined,6,6);sand.name='西子灣 beach';art.add(sand);
+ const sand=new T.Mesh(new T.ShapeGeometry(shapeOf(BEACH_POLYGON)),textured(tex.sand,'#ffffff',1));sand.rotation.x=-Math.PI/2;sand.position.y=-.045;sand.receiveShadow=true;boxUV(sand.geometry,undefined,6,6);sand.name='西子灣 beach';art.add(sand);
  if(terrain){sand.geometry.rotateX(-Math.PI/2);sand.rotation.x=0;drape(sand.geometry,(x,z)=>Math.max(lift(x,z),terrain.seaLevel+.12-GROUND_Y));}
  const sea=new T.Mesh(new T.PlaneGeometry(2600,3200,1,1),new T.ShaderMaterial({fog:true,uniforms:{...T.UniformsLib.fog,shallow:{value:new T.Color(PALETTE.seaShallow)},deep:{value:new T.Color(PALETTE.seaDeep)},edge:{value:gx0}},
   vertexShader:'#include <fog_pars_vertex>\nvarying vec3 vW;void main(){vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vec4 mvPosition=viewMatrix*w;gl_Position=projectionMatrix*mvPosition;\n#include <fog_vertex>\n}',
@@ -439,7 +442,44 @@ function libraryEntrance(art:T.Object3D,ground?:(x:number,z:number)=>number){
  art.add(g);
 }
 
-export async function addCampusProps(world:WalkWorld,load:(url:string)=>Promise<{scene:T.Object3D}>,asset:(p:string)=>string,alive:()=>boolean=()=>true,support?:SupportAt):Promise<Obstacle[]>{
+type BoatOrbit = Pick<DecorBoat, 'center'|'r'|'phase'|'hullRadiusM'>;
+const legacyBoatOrbits: BoatOrbit[] = Array.from({length:5},(_,i)=>({
+ center:[-420-i*110,40+i*85],r:30+i*8,phase:i*1.3,hullRadiusM:4.06,
+}));
+const boatHeight = -.3, boatBob = .15, boatPitch = .04;
+const animatedSailboats = new WeakMap<WalkWorld,{mesh:T.InstancedMesh; orbits:readonly BoatOrbit[]; pose:T.Object3D}>();
+
+function placeBoat(pose:T.Object3D,orbit:BoatOrbit,index:number,timeMs:number) {
+ const angle=timeMs*.00004+orbit.phase;
+ pose.position.set(orbit.center[0]+Math.cos(angle)*orbit.r,boatHeight+Math.sin(timeMs*.0012+index)*boatBob,
+                   orbit.center[1]+Math.sin(angle)*orbit.r*.5);
+ pose.rotation.set(Math.sin(timeMs*.001+index)*boatPitch,-angle,0);
+ pose.updateMatrix();
+ return pose.matrix;
+}
+
+/** Three's instanced bounds describe only the poses at the time they were computed.
+ * Include the whole drift ellipse once so culling remains correct between updates. */
+function setBoatBounds(mesh:T.InstancedMesh,orbits:readonly BoatOrbit[]) {
+ const vertices=mesh.geometry.getAttribute('position');
+ let horizontal=0, height=0;
+ for(let i=0;i<vertices.count;i++){
+  horizontal=Math.max(horizontal,Math.hypot(vertices.getX(i),vertices.getZ(i)));
+  height=Math.max(height,Math.abs(vertices.getY(i)));
+ }
+ const reach=horizontal+height*Math.sin(boatPitch);
+ const vertical=height+horizontal*Math.sin(boatPitch)+boatBob;
+ const box=new T.Box3(),corner=new T.Vector3();
+ for(const {center:[x,z],r,hullRadiusM} of orbits){
+  const width=Math.max(hullRadiusM,reach);
+  box.expandByPoint(corner.set(x-r-width,boatHeight-vertical,z-r*.5-width));
+  box.expandByPoint(corner.set(x+r+width,boatHeight+vertical,z+r*.5+width));
+ }
+ mesh.boundingBox=box;
+ mesh.boundingSphere=box.getBoundingSphere(new T.Sphere());
+}
+
+export async function addCampusProps(world:WalkWorld,load:(url:string)=>Promise<{scene:T.Object3D}>,asset:(p:string)=>string,alive:()=>boolean=()=>true,support?:SupportAt,decorBoats?:readonly DecorBoat[]):Promise<Obstacle[]>{
  const art=world.display.getObjectByName('Campus art');if(!art)return [];
  const obstacles:Obstacle[]=[],ground=art.userData.groundAt as ((x:number,z:number)=>number)|undefined;
  libraryEntrance(art,ground);
@@ -475,7 +515,7 @@ export async function addCampusProps(world:WalkWorld,load:(url:string)=>Promise<
   matrices.forEach((m,i)=>{seated.copy(m);if(name!=='Sailboats'){seated.decompose(p,q,s);const reference=ground?.(p.x,p.z)??p.y;p.y=support?.(p.x,p.z,reference)??reference;seated.compose(p,q,s);}inst.setMatrixAt(i,seated);});
   if(tint){for(let i=0;i<matrices.length;i++)inst.setColorAt(i,tint(i)??new T.Color('#ffffff'));}
   inst.castShadow=true;inst.receiveShadow=true;inst.computeBoundingSphere();group.add(inst);obstacles.push(...artObstacles(group));
-  return group;
+  return inst;
  };
  const M=(x:number,y:number,z:number,ry=0,s=1)=>new T.Matrix4().compose(new T.Vector3(x,y,z),new T.Quaternion().setFromEuler(new T.Euler(0,ry,0)),new T.Vector3(s,s,s));
  const rand=rng(18);const spots=(art.userData.treeSpots??[]) as [number,number,number][];
@@ -485,14 +525,22 @@ export async function addCampusProps(world:WalkWorld,load:(url:string)=>Promise<
  const racks=(art.userData.rackSpots??[]) as Point2[],colours=['#2f5fa8','#e04b3a','#f2c94c','#173e49','#ffffff'];
  await toInstances('bicycle.glb',racks.flatMap(([x,z])=>[-1.2,-.6,0,.6,1.2].filter(()=>rand()<.6).map(dx=>M(x+dx,0,z,Math.PI/2))),'Parked bicycles',i=>new T.Color(colours[i%colours.length]));
  await toInstances('cone.glb',[[-226,166],[-224,172],[-222,178]].map(([x,z])=>M(x,0,z)),'Traffic cones');
- const boats=await toInstances('sailboat.glb',[0,1,2,3,4].map(i=>M(-420-i*110,-.3,40+i*85,i)),'Sailboats');
- if(boats)boats.userData.drift=[0,1,2,3,4].map(i=>({x:-420-i*110,z:40+i*85,r:30+i*8,phase:i*1.3}));
+ const orbits=decorBoats??legacyBoatOrbits, pose=new T.Object3D();
+ const matrices=orbits.map((orbit,i)=>placeBoat(pose,orbit,i,0).clone());
+ const mesh=await toInstances('sailboat.glb',matrices,'Sailboats');
+ if(mesh){
+  setBoatBounds(mesh,orbits);
+  mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  animatedSailboats.set(world,{mesh,orbits,pose});
+ }
  return obstacles;
 }
-/** Per-frame ambient motion (sailboats drift on slow ellipses). */
+/** Per-frame ambient motion (all five boats share one instanced draw). */
 export function animateCampus(world:WalkWorld,time:number){
- const boats=world.display.getObjectByName('Sailboats');const drift=boats?.userData.drift as {x:number;z:number;r:number;phase:number}[]|undefined;if(!boats||!drift)return;
- const m=new T.Matrix4();
- boats.traverse(o=>{if(!(o instanceof T.InstancedMesh))return;drift.forEach((d,i)=>{const t=time*.00004+d.phase;m.compose(new T.Vector3(d.x+Math.cos(t)*d.r,-.3+Math.sin(time*.0012+i)*.15,d.z+Math.sin(t)*d.r*.5),new T.Quaternion().setFromEuler(new T.Euler(Math.sin(time*.001+i)*.04,-t,0)),new T.Vector3(1,1,1));o.setMatrixAt(i,m);});o.instanceMatrix.needsUpdate=true;});
+ const boats=animatedSailboats.get(world);
+ if(!boats)return;
+ const {mesh,orbits,pose}=boats;
+ for(let i=0;i<orbits.length;i++)mesh.setMatrixAt(i,placeBoat(pose,orbits[i],i,time));
+ mesh.instanceMatrix.needsUpdate=true;
 }
 export type { WorldFloor };

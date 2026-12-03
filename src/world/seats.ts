@@ -54,6 +54,11 @@ export class ChairPose {
   for(const s of this.samples){s.mesh.skeleton.update();for(const i of kind==='hips'?s.hips:s.feet[kind])points.push(s.mesh.getVertexPosition(i,new T.Vector3()).applyMatrix4(s.mesh.matrixWorld));}
   return points;
  }
+ /** Height of the seated contact patch above the character origin, sampled on the Sit clip. */
+ seatedContactOffset(){
+  const hips=this.points('hips');
+  return hips.length ? Math.min(...hips.map(p=>p.y))-this.root.position.y : 0;
+ }
  apply(seat:Seat,physicalFoot:T.Vector3,support:SupportAt){
   const body=this.bones.get('Body'),head=this.bones.get('Head');if(!body||!head)return;
   this.restore=new Map();this.model.traverse(o=>this.restore!.set(o,{p:o.position.clone(),q:o.quaternion.clone()}));

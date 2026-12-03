@@ -1,6 +1,9 @@
 import { cleanNickname } from '../story/nickname.ts';
+import { WORLD_BOUNDS } from '../world/bounds.ts';
 
-export const VERSION = 2;
+// v3 (v14): the sample envelope reaches the open sea (x ≥ -880) and adds the sail mode.
+// The relay rejects other versions, so an older tab gets the friendly version notice.
+export const VERSION = 3;
 export const MAX_BYTES = 8192;
 export const MAX_SAMPLES = 8;
 export const AWAY_MS = 12_000;
@@ -123,7 +126,7 @@ export async function roomCode(invite: Invite): Promise<string> {
 
 const animations = new Set(['idle', 'walk', 'run', 'jump', 'fall', 'land', 'wave', 'bow', 'thumbsUp',
   'clap', 'talk', 'ride', 'sit', 'swim', 'tread', 'paddleStand', 'paddleSit']);
-const modes = new Set(['walk', 'bike', 'swim', 'sup', 'kayak', 'watercraft', 'exercise', 'rescue']);
+const modes = new Set(['walk', 'bike', 'swim', 'sup', 'kayak', 'sail', 'watercraft', 'exercise', 'rescue']);
 function profile(v: unknown): Profile | null {
   if (!isRecord(v)) return null;
   return {
@@ -137,9 +140,10 @@ export function normalizeSample(v: unknown): Sample | null {
   if (!isRecord(v) || !Array.isArray(v.p) || v.p.length !== 3 ||
       !finite(v.t) || v.t < 0 || v.t > Number.MAX_SAFE_INTEGER || !finite(v.yaw)) return null;
   const [x, y, z] = v.p;
-  // x/z match PLAY_BOUNDS in world/terrain.ts (including Hamasen). The vertical
+  // x/z: WORLD_BOUNDS = land PLAY_BOUNDS plus the v14 sea (world/bounds.ts). The vertical
   // envelope includes the fitness scene at -30 m and terrain up to 189.054 m.
-  if (!finite(x) || x < -700 || x > 1000 || !finite(z) || z < -1060 || z > 744 ||
+  const [x0, z0, x1, z1] = WORLD_BOUNDS;
+  if (!finite(x) || x < x0 || x > x1 || !finite(z) || z < z0 || z > z1 ||
       !finite(y) || y < -64 || y > 256) return null;
   const yaw = Math.abs(v.yaw) <= Math.PI ? v.yaw : Math.atan2(Math.sin(v.yaw), Math.cos(v.yaw));
   return {

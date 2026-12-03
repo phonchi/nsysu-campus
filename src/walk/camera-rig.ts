@@ -43,7 +43,7 @@ export interface RigFrame {
   /** Heading to ease toward while auto-walking a route; undefined leaves the view alone. */
   followHeading?: number;
   follow?: CameraFollowTarget;
-  gait?: 'walk'|'run'|'ride';
+  gait?: 'walk'|'run'|'ride'|'water';
   blocked?: boolean;
 }
 
@@ -169,7 +169,7 @@ export class CameraRig {
       this.yaw=wrap(this.yaw+wrap(this.seatedHeading-this.yaw)*damp(6,dt));
     else if(!f.blocked && follow && this.canAutoTurn(follow.source)) {
       const gait=f.gait??(f.running?'run':'walk');
-      const [k,limit]=follow.source==='route'?[2,Infinity]:gait==='ride'?[4,150]:gait==='run'?[3.5,110]:[2.5,90];
+      const [k,limit]=follow.source==='route'?[2,Infinity]:(gait==='ride'||gait==='water')?[4,150]:gait==='run'?[3.5,110]:[2.5,90];
       const delta=wrap(follow.yaw-this.yaw);
       if(Math.abs(delta)>MathUtils.degToRad(3)) {
         const step=MathUtils.clamp(delta*damp(k,dt),-MathUtils.degToRad(limit)*dt,MathUtils.degToRad(limit)*dt);
@@ -178,7 +178,8 @@ export class CameraRig {
     }
     this.look.set(-Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), -Math.cos(this.yaw) * Math.cos(this.pitch));
     this.appliedBase = this.baseFov(cam.aspect);
-    const targetFov = this.appliedBase + (f.running && f.moving && !this.firstPerson ? 6 : 0);
+    const waterSprint = f.gait === 'water' && f.running && f.moving;
+    const targetFov = this.appliedBase + (waterSprint ? 4 : f.gait !== 'water' && f.running && f.moving && !this.firstPerson ? 6 : 0);
     this.fov += (targetFov - this.fov) * damp(4, dt);
     if (Math.abs(cam.fov - this.fov) > .01) { cam.fov = this.fov; cam.updateProjectionMatrix(); }
     if (this.firstPerson) {
@@ -193,11 +194,12 @@ export class CameraRig {
       return;
     }
     // Arm: pull in instantly to the free distance, ease back out slowly; never through a wall.
-    this.want.copy(this.pivot).addScaledVector(this.look, -this.distance);
+    const desiredArm = this.distance + (waterSprint ? 1.2 : 0);
+    this.want.copy(this.pivot).addScaledVector(this.look, -desiredArm);
     // Pressed against a door or wall the wide ball starts overlapping it and reports no room at all; a thin one still finds the way back.
     const wide = this.sweep(this.pivot, this.want, .2), free = Math.max(0, (wide > .001 ? wide : this.sweep(this.pivot, this.want, .1)) - .05);
-    const eased = this.arm + (this.distance - this.arm) * damp(3, dt);
-    this.arm = Math.max(0, Math.min(eased, free, this.distance));
+    const eased = this.arm + (desiredArm - this.arm) * damp(3, dt);
+    this.arm = Math.max(0, Math.min(eased, free, desiredArm));
     cam.position.copy(this.pivot).addScaledVector(this.look, -this.arm);
     // Low steps and kerbs have no collider that stops the arm; stay above them and keep the player framed.
     const floor = f.foot.y + .5;

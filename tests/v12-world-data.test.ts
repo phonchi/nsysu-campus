@@ -6,7 +6,10 @@ import fs from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { Vector3 } from 'three';
+import { BEACH_POLYGON } from '../src/walk-art';
 import { OutdoorRoutes } from '../src/walk/route';
+import { SEA_BOUNDS, SEA_MARGIN, WORLD_BOUNDS, type Bounds } from '../src/world/bounds';
+import { parseV12 as parseCurrentV12, type V12Data } from '../src/walk/v12-data';
 import { PLAY_BOUNDS, inPolygon } from '../src/world/terrain';
 import { validateEvents, type CampusEventDefinition } from '../src/story/campus-events';
 // The public snapshot ships without data/sources (official PDFs stay in the development repo); there only the path format is checked.
@@ -20,7 +23,7 @@ type Json = any;
 const read = (name: string): Json => JSON.parse(fs.readFileSync(`public/data/${name}`, 'utf8'));
 const sea = read('sea.json'), bus = read('bus-routes.json'), sports = read('sports.json'), fitness = read('interiors/fitness.json');
 const npcs = read('npcs.json'), zones = read('story-zones.json'), graph = read('walkthrough/outdoor-graph.json'), registry = read('v12-sources.json');
-const inBounds = (x: number, z: number) => x >= PLAY_BOUNDS[0] && x <= PLAY_BOUNDS[2] && z >= PLAY_BOUNDS[1] && z <= PLAY_BOUNDS[3];
+const inBounds = (x: number, z: number, bounds = PLAY_BOUNDS) => x >= bounds[0] && x <= bounds[2] && z >= bounds[1] && z <= bounds[3];
 const approved = new Set<string>(registry.sources.filter((s: Json) => s.url).map((s: Json) => s.url));
 const sourceIds = new Set<string>(registry.sources.map((s: Json) => s.id));
 
@@ -41,9 +44,49 @@ it('9c7850c loader retains every facility, portal, water route and interior scen
   expect(new Set(ids).size).toBe(ids.length);
 });
 
+it('上線的 v13 解析器仍可載入舊泳圈、浮球、岸點與兩種槳艇', () => {
+  const current = parseCurrentV12('sea', sea) as NonNullable<V12Data['sea']>;
+  expect(current.waterBodies.map(w => w.id)).toEqual(['sea-swim', 'pool-main', 'pool-small']);
+  expect(current.waterBodies[0].polygon).toEqual(sea.waterBodies[0].polygon);
+  expect(current.waterBodies[0].polygon).not.toEqual(sea.seaV14.swim.polygon);
+  expect(current.buoys).toHaveLength(20);
+  expect(current.routes.map(r => r.craft)).toEqual(['sup', 'kayak']);
+  expect(sea.seaV14.swim.buoys).toHaveLength(61);
+  expect(sea.seaV14.routes.map((r: Json) => r.craft)).toEqual(['sup', 'kayak', 'sail']);
+  expect(sea.sailingViewPoint.lookAt).toEqual([-575, 235]);
+});
+
+it('渲染沙灘的全部頂點與 Python 岸線驗證完全相同', () => {
+  const verifier = fs.readFileSync('tools/verify_v14_water.py', 'utf8');
+  const literal = verifier.match(/^BEACH\s*=\s*(\[.*?\]\s*\])/ms)?.[1];
+  expect(literal).toBeDefined();
+  expect(JSON.parse(literal!)).toEqual(BEACH_POLYGON);
+});
+
+it('v13 禁區及舊航線排除清單保持獨立，三條 v14 航道納入新防波堤', () => {
+  const north = sea.seaV14.hazards.find((h: Json) => h.id === 'north-breakwater').polygon;
+  expect(sea.hazards.map((h: Json) => h.id)).toEqual(['south-revetment','seawall-apron']);
+  for (const r of sea.waterRoutes) {
+    expect(r.exclusions).toEqual([sea.waterBodies[0].polygon, sea.surfZone.polygon, sea.hazards[0].polygon]);
+  }
+  for (const r of sea.seaV14.routes) expect(r.exclusions).toContainEqual(north);
+});
+
+it('地形、資料產生器共用相同的陸域、水域與世界邊界', () => {
+  const source = fs.readFileSync('tools/v12_world_common.py', 'utf8');
+  const bounds: Record<string, Bounds> = {PLAY_BOUNDS, SEA_BOUNDS, WORLD_BOUNDS};
+  for (const [name, values] of Object.entries(bounds)) {
+    const line = source.split('\n').find(s => s.startsWith(name + ' ='))!;
+    expect(line.split('(')[1].split(')')[0].split(',').map(Number)).toEqual(values);
+  }
+  expect(source).toContain('SEA_MARGIN = ' + SEA_MARGIN);
+  const xs = sea.seaV14.routes.flatMap((r: Json) => r.corridor.map(([x]: P2) => x));
+  expect(Math.min(...xs)).toBe(SEA_BOUNDS[0] + SEA_MARGIN);
+});
+
 describe('v12.1 來源', () => {
-  it('登錄 S1–S14，資料裡的 sources 與 sourceIds 都在登錄內', () => {
-    expect([...sourceIds].sort()).toEqual(Array.from({ length: 14 }, (_, i) => `S${i + 1}`).sort());
+  it('登錄 S1–S20，資料裡的 sources 與 sourceIds 都在登錄內', () => {
+    expect([...sourceIds].sort()).toEqual(Array.from({ length: 20 }, (_, i) => `S${i + 1}`).sort());
     const visit = (node: Json, where: string) => {
       if (Array.isArray(node)) { node.forEach((v, i) => visit(v, `${where}[${i}]`)); return; }
       if (!node || typeof node !== 'object') return;
@@ -62,7 +105,7 @@ describe('sea.json', () => {
     expect(sea.waterBodies.map((b: Json) => b.id).sort()).toEqual(['pool-main', 'pool-small', 'sea-swim']);
     for (const b of sea.waterBodies) {
       expect(b.polygon.length, b.id).toBeGreaterThanOrEqual(4);
-      for (const [x, z] of b.polygon as P2[]) expect(inBounds(x, z), `${b.id} ${x},${z}`).toBe(true);
+      for (const [x, z] of b.polygon as P2[]) expect(inBounds(x, z, b.kind === 'sea' ? SEA_BOUNDS : PLAY_BOUNDS), `${b.id} ${x},${z}`).toBe(true);
       if (b.kind === 'pool') expect(b.surfaceY, b.id).toBeCloseTo(b.deckY - 0.15, 6);
       expect(b.entryPoints.length, b.id).toBeGreaterThan(0);
     }
@@ -87,7 +130,7 @@ describe('sea.json', () => {
     expect(new Set(boats.map(b => b.id)).size).toBe(8);
     for (const b of boats) {
       expect(b.startProgress).toBeGreaterThanOrEqual(0); expect(b.startProgress).toBeLessThan(1);
-      for (const [x, , z] of b.path) { expect(inBounds(x, z), `${b.id}`).toBe(true); expect(inPolygon([x, z], swim.polygon), `${b.id} ${x},${z}`).toBe(false); }
+      for (const [x, , z] of b.path) { expect(inBounds(x, z, WORLD_BOUNDS), `${b.id}`).toBe(true); expect(inPolygon([x, z], swim.polygon), `${b.id} ${x},${z}`).toBe(false); }
     }
     expect(`${sea.sailingShow.title}${sea.sailingShow.label}`).toContain('情境重現');
     expect(zones.zones[sea.sailingShow.viewingAnchorId]).toBeTruthy();

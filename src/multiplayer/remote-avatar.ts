@@ -7,6 +7,7 @@ import { toonify } from '../render/toon';
 import { resolveAvatarClips, ONE_SHOT, type AvatarState } from '../walk/avatar-clips';
 import { attachPaddle } from '../walk/watercraft';
 import { PALETTES, recolor } from '../walk/player-look';
+import { ChairPose } from '../world/seats';
 import type { GestureId, Profile, Sample } from './protocol';
 
 type Body = Profile['body'];
@@ -201,8 +202,8 @@ export class RemoteAvatarAssets {
 }
 
 const gestures = new Set<string>(['wave', 'bow', 'thumbsUp', 'clap']);
-export type RemoteVehicleKind = 'bike' | 'sup' | 'kayak';
-type CraftKind = Exclude<RemoteVehicleKind, 'bike'>;
+export type RemoteVehicleKind = 'bike' | 'sup' | 'kayak' | 'sail';
+type CraftKind = 'sup' | 'kayak';
 type CloneProp<K extends RemoteVehicleKind> = (kind: K) => T.Object3D | undefined;
 
 /** A local asset provider returns a detached node clone. Its shared GPU resources stay with the campus. */
@@ -217,7 +218,7 @@ function borrowProp<K extends RemoteVehicleKind>(clone: CloneProp<K>, kind: K): 
 
 function vehicleFor(sample: Sample): RemoteVehicleKind | undefined {
   switch (sample.mode) {
-    case 'bike': case 'sup': case 'kayak': return sample.mode;
+    case 'bike': case 'sup': case 'kayak': case 'sail': return sample.mode;
     case 'watercraft':
       if (sample.anim === 'paddleSit') return 'kayak';
       if (sample.anim === 'paddleStand') return 'sup';
@@ -228,6 +229,7 @@ function poseClip(sample: Sample, vehicle?: RemoteVehicleKind): string {
   if (vehicle === 'bike') return 'ride';
   if (vehicle === 'sup') return 'paddleStand';
   if (vehicle === 'kayak') return 'paddleSit';
+  if (vehicle === 'sail') return 'sit';
   switch (sample.mode) {
     case 'rescue': return 'tread';
     case 'swim': return sample.anim === 'swim' ? 'swim' : 'tread';
@@ -264,6 +266,9 @@ export class RemoteAvatar {
   private kind?: RemoteVehicleKind;
   private retryVehicleAt = 0;
   private retryPaddleAt = 0;
+  /** Seated pelvis height of this figure on the Sit clip; the sender lowered its root by the same amount. */
+  private helmOffset?: number;
+  private sitSeconds = 0;
   // bicycle.glb saddle marker, plus the same 7 cm pelvis clearance as RideRig.
   private readonly seatTarget = new T.Vector3(0, .815, .02);
   private readonly hipPoint = new T.Vector3();
@@ -410,7 +415,13 @@ export class RemoteAvatar {
     const copy = borrowProp(this.cloneVehicle, kind);
     if (!copy) return;
     const mount = new T.Group();
-    if (kind !== 'bike') {
+    if (kind === 'sail') {
+      // The sender's root is the Laser helm anchor lowered by its own seated-pelvis height
+      // (WatercraftRuntime.frame, Avatar Sit). Hull centre from helm: (0.35, -0.4, -1.2) in
+      // rider-local axes; the pelvis lift is added in render once the Sit pose is sampled.
+      mount.position.set(.35, -.4, -1.2);
+      mount.rotation.y = Math.PI;
+    } else if (kind !== 'bike') {
       // WatercraftRuntime.frame sends the rendered rider root, not the higher carried capsule.
       mount.position.y = kind === 'sup' ? -.13 : -.22;
       mount.rotation.y = Math.PI;
@@ -481,10 +492,21 @@ export class RemoteAvatar {
       model.position.add(this.hipPoint.subVectors(this.seatTarget, this.hipPoint));
     } else model.position.copy(origin);
     if (kind === 'sup' || kind === 'kayak') this.presentPaddle(kind, now, this.figure);
+    if (kind !== 'sail') this.sitSeconds = 0;
+    if (kind === 'sail' && this.vehicle) {
+      // Measure only once the 0.12 s cross-fade into Sit has settled; a blended walk/stand
+      // pose would leave the hull floating. Until then use the shipped bodies' typical lift.
+      this.sitSeconds = this.currentState === 'sit' ? this.sitSeconds + dt : 0;
+      if (this.helmOffset === undefined && this.sitSeconds >= .25)
+        this.helmOffset = new ChairPose(model, this.root).seatedContactOffset();
+      this.vehicle.position.y = (this.helmOffset ?? .28) - .4;
+    }
   }
 
   private clearFigure() {
     this.clearPaddle();
+    this.helmOffset = undefined;
+    this.sitSeconds = 0;
     this.current = undefined;
     this.currentState = undefined;
     this.figure = undefined;

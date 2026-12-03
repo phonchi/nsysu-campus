@@ -66,9 +66,11 @@ it('OBS-6 tetrapods stay in the authored revetment and out of swimming/craft cor
  const t=world().terrain,zones=sea.hazards!.map(h=>h.polygon),props=planProps({zone:id=>id==='seawall'?{x:-316,z:296,r:10}:undefined,open:()=>true,pathDistance:()=>100,ground:()=>t.seaLevel-1,seaLevel:t.seaLevel,keepClear:[],tetrapodZones:zones});
  const pods=props.filter(p=>p.kind==='tetrapod');expect(pods.length).toBeGreaterThan(0);for(const p of pods){expect(zones.some(z=>inside([p.x,p.z],z))).toBe(true);for(const poly of [...sea.waterBodies.map(w=>w.polygon),...sea.routes.map(r=>r.corridor)])expect(inside([p.x,p.z],poly)).toBe(false);}
 });
-it('sailing has eight labelled boats within 260 m of the clear viewing point',()=>{
- const show=new SailingShow(sea.sailingShow!,new Group(),()=>new Object3D()),view=new Vector3(...sea.viewingPoint!),camera=new PerspectiveCamera(60,16/9,.1,600);camera.position.copy(view).y+=1.6;camera.lookAt(-493,3,235);camera.updateMatrixWorld(true);
- for(let i=0;i<120;i++){show.update(1);for(const boat of show.group.children){expect(boat.position.distanceTo(view)).toBeLessThan(260);expect(['中山','日本隊']).toContain(boat.userData.teamLabel);expect(boat.getObjectByName('team-label')).toBeDefined();const screen=boat.position.clone().add(new Vector3(0,3,0)).project(camera);expect(Math.abs(screen.x)).toBeLessThan(1);expect(Math.abs(screen.y)).toBeLessThan(1);expect(screen.z).toBeLessThan(1);}}
+// v14 W1 moved the reenactment 82 m west (spec §6 M4); on-screen legibility is checked by W5 screenshots.
+it('sailing has eight labelled boats within 310 m of the clear viewing point',()=>{
+ const look=read('data/sea.json').sailingViewPoint.lookAt as [number,number];
+ const show=new SailingShow(sea.sailingShow!,new Group(),()=>new Object3D()),view=new Vector3(...sea.viewingPoint!),camera=new PerspectiveCamera(60,16/9,.1,600);camera.position.copy(view).y+=1.6;camera.lookAt(look[0],3,look[1]);camera.updateMatrixWorld(true);
+ for(let i=0;i<120;i++){show.update(1);for(const boat of show.group.children){expect(boat.position.distanceTo(view)).toBeLessThan(310);expect(['中山','日本隊']).toContain(boat.userData.teamLabel);expect(boat.getObjectByName('team-label')).toBeDefined();const screen=boat.position.clone().add(new Vector3(0,3,0)).project(camera);expect(Math.abs(screen.x)).toBeLessThan(1);expect(Math.abs(screen.y)).toBeLessThan(1);expect(screen.z).toBeLessThan(1);}}
  expect(show.group.children).toHaveLength(8);show.dispose();
  const npc=read('data/npcs.json').npcs.find((n:{id:string})=>n.id==='sail-student');for(const schedule of Object.values(npc.schedule) as {offset:number[];at:string}[]){if(schedule)expect(Math.hypot(...schedule.offset)).toBeGreaterThan(5);}
 });

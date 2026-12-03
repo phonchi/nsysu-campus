@@ -7,7 +7,7 @@ const read = <T>(p: string) => JSON.parse(fs.readFileSync(p, 'utf8')) as T;
 type Sched = { at: string | [number, number]; offset?: [number, number]; activity?: string } | null;
 interface NpcDef { id: string; name: string; role: string; model: string; look?: Record<string, string>; portrait: Record<string, unknown>; schedule: Record<'day' | 'sunset' | 'night', Sched>; talk?: string; minigame?: string; observe?: boolean }
 interface NpcData { version: number; npcs: NpcDef[]; trees: Record<string, Tree>; events: { id: string; when: string; npcs: string[]; banner: string }[] }
-interface CollectionData { version: number; items: { id: string; name: string; desc: string }[]; stamps: { id: string; name: string; at: string | [number, number]; r: number; hidden?: boolean; desc: string }[]; achievements: { id: string; name: string; desc: string; rule: Record<string, unknown> }[] }
+interface CollectionData { version: number; items: { id: string; name: string; desc: string }[]; stamps: { id: string; name: string; at: string | [number, number]; r: number; hidden?: boolean; grant?: 'event'; desc: string }[]; achievements: { id: string; name: string; desc: string; rule: Record<string, unknown> }[] }
 interface Quiz { version: number; questions: { id: string; q: string; options: string[]; answer: number; row: number; source: string; explain: string }[] }
 
 const errors: string[] = [];

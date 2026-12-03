@@ -25,7 +25,7 @@ export interface NpcData {
 export interface CollectionData {
   version: number;
   items: { id: string; name: string; desc: string; group?: string; variants?: Record<string, { name: string; desc: string }> }[];
-  stamps: { id: string; name: string; at: string | [number, number]; r: number; hidden?: boolean; desc: string }[];
+  stamps: { id: string; name: string; at: string | [number, number]; r: number; hidden?: boolean; grant?: 'event'; desc: string }[];
   achievements: { id: string; name: string; desc: string; rule: Record<string, unknown> }[];
 }
 

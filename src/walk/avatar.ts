@@ -34,7 +34,7 @@ export class Avatar {
   readonly root = new T.Group();
   state: AvatarState = 'idle';
   constructor(){this.root.rotation.order='YXZ';}
-  externalPose?:{position:[number,number,number];heading:number;clip:'Swim'|'Tread'|'PaddleStand'|'PaddleSit'|'Walk'|'Run'|'Ride'|'Idle'};
+  externalPose?:{position:[number,number,number];heading:number;clip:'Swim'|'Tread'|'PaddleStand'|'PaddleSit'|'Sit'|'Walk'|'Run'|'Ride'|'Idle'};
   private palms:Partial<Record<'L'|'R',T.Object3D>>={};
   palm(side:'L'|'R'){return this.palms[side];}
   private mixer?: T.AnimationMixer;
@@ -54,6 +54,7 @@ export class Avatar {
   private rideRig?: RideRig;
   private wasRiding=false;
   private wasExternal=false;
+  private helmSeatOffset?:number;
   private lastFrame?: AvatarInput;
   /** On the rental bike: seated pose, raised onto the saddle, the bike drawn under the avatar. */
   riding = false;
@@ -76,7 +77,7 @@ export class Avatar {
 
   /** Replace the model; animations are optional (a static fallback figure still turns and bobs). */
   setModel(model: T.Object3D, clips: T.AnimationClip[] = []) {
-    this.disposeModel();
+    this.disposeModel();this.helmSeatOffset=undefined;
     this.root.add(model); this.model = model;this.chair=new ChairPose(model,this.root);
     model.traverse(o => {
       if (o instanceof T.Mesh) {
@@ -157,6 +158,16 @@ export class Avatar {
       const pose=this.externalPose;this.root.position.fromArray(pose.position);this.visualY=pose.position[1];this.facing=pose.heading;this.root.rotation.set(0,pose.heading,0);this.root.scale.set(1,1,1);
       if(this.vehicle)this.vehicle.visible=pose.clip==='Ride';
       if(pose.clip==='Ride'&&this.rideRig){this.state='ride';this.mixer?.stopAllAction();this.current=undefined;this.rideRig.apply(new T.Vector3(...pose.position),{front:pose.position[1],rear:pose.position[1]});}
+      else if(pose.clip==='Sit'){
+        // The helm is a seat-surface anchor. Each body has a different origin-to-pelvis
+        // distance; sample the actual Sit pose once after replacing a model.
+        if(this.state!=='sit'||this.current!==this.actions.get('sit')){
+          this.mixer?.stopAllAction();this.current=undefined;this.state='sit';this.play('sit',0);
+        }
+        this.mixer?.update(dt);
+        this.helmSeatOffset??=this.chair?.seatedContactOffset()??0;
+        this.root.position.y-=this.helmSeatOffset;
+      }
       else {const state=({Swim:'swim',Tread:'tread',PaddleStand:'paddleStand',PaddleSit:'paddleSit',Walk:'walk',Run:'run',Idle:'idle',Ride:'sit'} as const)[pose.clip];this.setState(state);this.mixer?.update(dt);}
       this.wasGround=true;return;
     }

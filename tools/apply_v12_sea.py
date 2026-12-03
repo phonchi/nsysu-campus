@@ -11,7 +11,7 @@
   waterRoutes   WaterRouteSpec[]：SUP、獨木舟各一條，從沙灘北端（海域中心一側）下水
   seaCenter、buoys、lifeguardChair、surfZone、sailingViewPoint、sailingShow（兩隊各 4 艘）、hazards、wave（daily-wave-v1）
 幾何常數寫在本檔上方；Y 取 runtime 相同的三角形插值地表，讀不到地形時退回預設值並警告。
-這支工具不檢查碰撞世界；地形探測只回報「預期是水／陸地的點實際高度」，由協調者判讀。
+v14 海域、禁區、返航與事件點在寫檔前驗證；岸上動態碰撞由 runtime 判定。
 """
 from __future__ import annotations
 
@@ -19,6 +19,8 @@ import math
 
 import v12_world_common as C
 from v12_world_common import P2, P3
+from v14_water_data import add_water_extras
+from verify_v14_water import check_water_extras
 
 OUT = C.DATA / 'sea.json'
 
@@ -49,7 +51,7 @@ KAYAK = {
     'waypoints': [[-332, 72], [-382, 68], [-412, 86], [-428, 130], [-430, 180], [-424, 222], [-440, 224], [-446, 180], [-444, 128], [-428, 74], [-386, 52], [-332, 68]],
     'corridor': [[-330.2, 52], [-330.2, 84], [-372, 84], [-394, 100], [-398, 236], [-452, 236], [-454, 60], [-410, 36]],
 }
-SAIL = {'center': (-493.0, 235.0), 'halfLength': 35.0, 'radius': {'nsysu': 22.0, 'osaka': 27.0}, 'boats': 4, 'spacing': 0.25, 'teamOffset': 0.125}
+SAIL = {'center': (-575.0, 235.0), 'halfLength': 35.0, 'radius': {'nsysu': 22.0, 'osaka': 27.0}, 'boats': 4, 'spacing': 0.25, 'teamOffset': 0.125}
 SAIL_MIN_GAP = 20.0              # 帆船路徑離游泳區至少這麼遠
 
 
@@ -152,7 +154,7 @@ def build(terrain, trace, warnings: list[str]) -> dict:
     sx, sz = SEA_CENTER_SIZE
     rental_x, rental_z = SEA_CENTER[0] - sx / 2 - 1.5, SEA_CENTER[1]
     kiosk_x, kiosk_z = SEA_KIOSK
-    return {
+    data = {
         'version': 1,
         'generatedBy': 'tools/apply_v12_sea.py',
         'units': '世界公尺：x 向東、y 向上、z 向南；P2 = [x, z]，P3 = [x, y, z]，Y 已含 runtime 地面偏移 GROUND_Y',
@@ -215,6 +217,9 @@ def build(terrain, trace, warnings: list[str]) -> dict:
             'sourceIds': ['S1', 'S2'], 'sources': [],
         },
     }
+    reserve = stadium(*SAIL['center'], SAIL['halfLength'], max(SAIL['radius'].values()) + 12)
+    add_water_extras(data, sea_y, sand, ground, reserve)
+    return data
 
 
 def probe(data: dict, terrain, warnings: list[str]):
@@ -223,12 +228,11 @@ def probe(data: dict, terrain, warnings: list[str]):
         return
     sea = terrain.sea_level
     print(f'\n地形探測（海面 Y = {sea:.3f}）')
-    print('  岸線掃描：每列由 x=-240 向西找第一個低於海面的點')
-    for z in range(40, 301, 20):
-        x = -240.0
-        while x >= -560 and terrain.height_at(x, z) >= sea - 0.05:
-            x -= 2
-        print(f'    z={z:4d}  ' + (f'水線約在 x={x:.0f}（地表 {terrain.height_at(x, z):.2f}）' if x >= -560 else '到 x=-560 都沒有低於海面'))
+    # Report the first coastline encountered from open water. The validator checks entire polygons.
+    xmin, zmin, xmax, zmax = C.SEA_BOUNDS
+    for z in sorted(set(range(zmin, zmax + 1, 80)) | {zmax}):
+        shore = next((x for x in range(xmin, xmax + 1, 4) if terrain.height_at(x, z) >= sea), None)
+        print(f'  z={z:4d}，由西向東首個露出水面的格點：{shore if shore is not None else "無"}')
     checks = []
     for b in data['waterBodies'][:1]:
         checks += [(f'游泳區頂點 {p}', p, 'water') for p in b['polygon'][1:-1]]
@@ -245,6 +249,12 @@ def probe(data: dict, terrain, warnings: list[str]):
                ('海域中心櫃台', center['kiosk']['position'][::2], 'land'),
                ('救生員椅', [data['lifeguardChair']['position'][0], data['lifeguardChair']['position'][2]], 'land'),
                ('帆船觀賞點', [data['sailingViewPoint']['position'][0], data['sailingViewPoint']['position'][2]], 'land')]
+    extras = data['seaV14']
+    checks += [('v14 泳區', p, 'water') for p in extras['swim']['polygon']]
+    for route in extras['routes']:
+        checks += [(route['id'], p, 'water') for p in route['waypoints']]
+        checks.append((route['dock']['id'], route['dock']['shore'][::2], 'land'))
+    checks += [(p['id'], p['position'][::2], 'water') for p in data['waterPois']]
     bad = 0
     for label, p, expect in checks:
         h = terrain.height_at(p[0], p[1])
@@ -270,10 +280,13 @@ def summary(data: dict):
     xs = [p[0] for boat in data['sailingShow']['boats'] for p in boat['path']]
     zs = [p[2] for boat in data['sailingShow']['boats'] for p in boat['path']]
     print(f'  帆船 {len(data["sailingShow"]["boats"])} 艘 {teams}；航線 x {min(xs):.1f}..{max(xs):.1f}  z {min(zs):.1f}..{max(zs):.1f}')
+    extras = data['seaV14']
+    print(f'  v14 泳區浮球 {len(extras["swim"]["buoys"])} 顆；航道 {len(extras["routes"])} 條；'
+          f'海上興趣點 {len(data["waterPois"])} 處；遠景 {len(data["farLandmarks"])} 處')
     print(f'  浪高演算法 {data["wave"]["algorithm"]}')
 
 
-def self_check(data: dict) -> list[str]:
+def self_check(data: dict, terrain=None) -> list[str]:
     """寫檔前的硬性幾何檢查（與 verify_v12_world.py 重疊的最小集合，錯了就不寫）。"""
     errors = []
     center = data['seaCenter']
@@ -284,16 +297,18 @@ def self_check(data: dict) -> list[str]:
             errors.append(f'海域中心：{p} 不在櫃台前空地內')
     swim = data['waterBodies'][0]['polygon']
     beach = data['beachReference']['polygon']
-    for label, poly in [('游泳區', swim), ('衝浪區', data['surfZone']['polygon'])] + [(r['id'] + ' corridor', r['corridor']) for r in data['waterRoutes']] + [(h['id'], h['polygon']) for h in data['hazards']] + [(b['id'], b['polygon']) for b in data['waterBodies'][1:]]:
+    for label, poly in [('游泳區', swim), ('衝浪區', data['surfZone']['polygon'])] + [(r['id'] + ' corridor', r['corridor']) for r in data['waterRoutes']] + [(b['id'], b['polygon']) for b in data['waterBodies'][1:]]:
         errors += C.polygon_problems(poly, label)
+    for h in data['hazards']:
+        errors += C.polygon_problems(h['polygon'], h['id'], bounds=C.WORLD_BOUNDS)
     far = max(C.dist_point_poly(p, beach) for p in swim)
     if not SWIM_OFFSET_RANGE[0] <= far <= SWIM_OFFSET_RANGE[1]:
         errors.append(f'游泳區最遠離沙灘 {far:.1f} m，不在 {SWIM_OFFSET_RANGE} 內')
     if C.polys_overlap(swim, beach):
         errors.append('游泳區與沙灘多邊形重疊')
-    hazard = data['hazards'][0]['polygon']
+    hazards = [h['polygon'] for h in data['hazards']]
     for label, poly in [('游泳區', swim), ('衝浪區', data['surfZone']['polygon'])] + [(r['id'] + ' corridor', r['corridor']) for r in data['waterRoutes']]:
-        if C.polys_overlap(poly, hazard):
+        if any(C.polys_overlap(poly, hazard) for hazard in hazards):
             errors.append(f'{label} 伸進防波堤禁入區')
     for r in data['waterRoutes']:
         for p in r['waypoints']:
@@ -308,10 +323,11 @@ def self_check(data: dict) -> list[str]:
                 errors.append(f"帆船 {boat['id']}：離 {route['id']} corridor 不足 10 m")
         for p in boat['path']:
             q = [p[0], p[2]]
-            if not C.in_bounds(*q):
-                errors.append(f'帆船 {boat["id"]}：{q} 在 PLAY_BOUNDS 之外')
-            elif C.in_poly(q, swim) or C.dist_point_poly(q, swim) < SAIL_MIN_GAP or C.in_poly(q, hazard):
+            if not C.in_bounds(*q, bounds=C.WORLD_BOUNDS):
+                errors.append(f'帆船 {boat["id"]}：{q} 在 WORLD_BOUNDS 之外')
+            elif C.in_poly(q, swim) or C.dist_point_poly(q, swim) < SAIL_MIN_GAP or any(C.in_poly(q, hazard) for hazard in hazards):
                 errors.append(f'帆船 {boat["id"]}：{q} 離游泳區或禁入區太近')
+    check_water_extras(data, terrain, errors)
     return errors
 
 
@@ -324,11 +340,13 @@ def main():
     trace, trace_path = C.load_trace(args.trace)
     print(f'描圖：{trace_path}；地形：{"已載入" if terrain else "未載入"}')
     data = build(terrain, trace, warnings)
-    errors = self_check(data)
+    errors = self_check(data, terrain)
     if errors:
         C.die('幾何檢查沒過，未寫檔：\n  ' + '\n  '.join(errors[:30]))
     summary(data)
     probe(data, terrain, warnings)
+    if args.strict and warnings:
+        C.die('地形探測沒過，未寫檔：\n  ' + '\n  '.join(warnings))
     stale = [C.emit(C.SOURCES_FILE, C.dump(C.sources_registry()), args), C.emit(OUT, C.dump(data), args)]
     C.finish(args, stale, warnings)
 
