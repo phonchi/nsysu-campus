@@ -10,6 +10,8 @@ export function prioritizeCampusLabels<T extends {l:CampusLabel;d:number}>(candi
 const safe=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 
 export type LabelBox={x0:number;y0:number;x1:number;y1:number};
+// Both building labels and companion nameplates respect the same fixed HUD.
+export const LABEL_HUD_SELECTOR = '.walk-topbar,.walk-location,.walk-v12-status:not([hidden]),.q-hint:not([hidden]),.walk-floor-label,.walk-minimap,.walk-actions,.walk-stories,.walk-card:not([hidden]),.walk-welcome:not([hidden])';
 const labelBox=(left:number,top:number,w:number,h:number):LabelBox=>({x0:left-4,y0:top-4,x1:left+w+4,y1:top+h+4});
 const overlaps=(a:LabelBox,b:LabelBox)=>!(a.x1<b.x0||a.x0>b.x1||a.y1<b.y0||a.y0>b.y1);
 /** Top edge for a w×h label whose natural top is `top`, or undefined when it cannot be shown. `placed` starts

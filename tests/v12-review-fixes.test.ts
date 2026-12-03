@@ -1,5 +1,6 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import * as T from 'three';
+import {GLTFLoader, type GLTF} from 'three/addons/loaders/GLTFLoader.js';
 import {supportedStopPoint,outsideBus} from '../src/walk/bus';
 import {SwimRuntime} from '../src/walk/swim';
 import {WatercraftRuntime} from '../src/walk/watercraft';
@@ -20,8 +21,60 @@ function adapter(data:V12Data,canStand=()=>true,params=''){
  const element=()=>Object.assign(new EventTarget(),{className:'',hidden:false,dataset:{},textContent:'',setAttribute(){},append(){},remove(){},querySelector(){return null;}});
  vi.stubGlobal('document',Object.assign(new EventTarget(),{createElement:element}));
  const avatar=new Avatar(),position=new T.Vector3(-.5,.15,1),physics={position,canStand,carry:(p:T.Vector3)=>position.copy(p),supportAt:(_x:number,_z:number,y:number)=>y} as unknown as RapierController,say=vi.fn();
- const r=new V12Runtime({host:element() as unknown as HTMLElement,scene:new T.Scene(),data,physics,avatar,asset:x=>x,say,cue:()=>{},modeChanged:()=>{},params:new URLSearchParams(params)});return {r,physics,say,avatar};
+ const markDiscontinuity=vi.fn();
+ const r=new V12Runtime({host:element() as unknown as HTMLElement,scene:new T.Scene(),data,physics,avatar,asset:x=>x,say,cue:()=>{},modeChanged:()=>{},markDiscontinuity,params:new URLSearchParams(params)});return {r,physics,say,avatar,markDiscontinuity};
 }
+
+it('reports water and craft transitions once at successful transfers and preserves ordinary movement samples',()=>{
+ let free=true;
+ const w=dryWater(),a=adapter({sea:{waterBodies:[w],routes:[craft]},issues:[]},()=>free,'qa=1&qaWave=.5');
+ const run=(id:string,foot=a.physics.position)=>{const action=a.r.actions(foot).find(x=>x.id===id);expect(action).toBeDefined();action!.run();};
+ try {
+  run('v12:'+w.id);
+  expect(a.r.presentationContext()).toMatchObject({mode:{kind:'swim'},swimPhase:'swim',waterId:w.id});
+  for(let i=0;i<3;i++)a.r.update(.1,new T.Vector3(),[],'day',{kind:'walk'});
+  expect(a.markDiscontinuity).toHaveBeenCalledTimes(1);
+  a.physics.position.copy(a.r.swim.foot);
+  run('v12:exit-water');
+  expect(a.r.presentationContext()).toMatchObject({mode:{kind:'walk'},swimPhase:'dry'});
+  expect(a.markDiscontinuity).toHaveBeenCalledTimes(2);
+  run('v12:'+craft.id,new T.Vector3(...craft.launchPoint));
+  expect(a.r.presentationContext()).toMatchObject({mode:{kind:'watercraft'},craft:'sup',waterId:w.id});
+  const foot=a.r.update(.1,new T.Vector3(1,0,0),[],'day',{kind:'walk'})!;
+  a.physics.position.copy(foot);
+  free=false;run('v12:return-craft');
+  expect(a.r.presentationContext().craft).toBe('sup');
+  expect(a.markDiscontinuity).toHaveBeenCalledTimes(3);
+  free=true;run('v12:return-craft');
+  expect(a.r.presentationContext().craft).toBeUndefined();
+  expect(a.markDiscontinuity).toHaveBeenCalledTimes(4);
+ } finally {a.r.dispose();a.avatar.dispose();}
+});
+it('borrows independent hull and paddle transforms from each preloaded craft asset',async()=>{
+ const load=vi.spyOn(GLTFLoader.prototype,'loadAsync').mockImplementation(async url=>{
+  const scene=new T.Group();
+  const mesh=new T.Mesh(new T.BoxGeometry(),new T.MeshBasicMaterial());
+  mesh.name=url;
+  scene.add(mesh);
+  return {scene} as GLTF;
+ });
+ const a=adapter({sea:{waterBodies:[],routes:[]},issues:[]});
+ try {
+  expect(a.r.clonePartyCraft('sup')).toBeUndefined();
+  await a.r.load();
+  const loads=load.mock.calls.length;
+  for(const kind of ['sup','kayak'] as const){
+   const hull=a.r.clonePartyCraft(kind)!,second=a.r.clonePartyCraft(kind)!,paddle=a.r.clonePartyPaddle(kind)!;
+   expect(hull.children[0].name).toContain(kind==='sup'?'sup_board.glb':'kayak.glb');
+   expect(paddle.children[0].name).toContain(kind+'_paddle.glb');
+   expect(hull).not.toBe(second);
+   hull.position.x=12;
+   expect(second.position.toArray()).toEqual([0,0,0]);
+   expect((hull.children[0] as T.Mesh).geometry).toBe((second.children[0] as T.Mesh).geometry);
+  }
+  expect(load).toHaveBeenCalledTimes(loads);
+ } finally {load.mockRestore();a.r.dispose();a.avatar.dispose();}
+});
 it('M1 rejects a boarding point inside the swept lane instead of silently stranding a waiting pedestrian',async()=>{
  const s=clone(stops);s[1].boardingPoint=[100,0,.5];
  const raw={stops:s,routes:[clone(bus),{...clone(bus),id:'orange-1-ext',vehicleId:'bus2'}]};
@@ -42,6 +95,34 @@ it('M5 equipment exit falls back to approach/spawn and Esc remains usable if all
  const portal={id:'f',exteriorTrigger:[0,0,0] as [number,number,number],exteriorReturnPoints:[[1,0,0]] as [number,number,number][],interiorSceneId:'i',interiorSpawn:[10,0,10] as [number,number,number]},e={id:'bike',kind:'stationary-bike' as const,position:[10,0,11] as [number,number,number],yaw:0,approach:[10,0,12] as [number,number,number],exitPoints:[[0,0,0]] as [number,number,number][]};
  const f=new FitnessRuntime(p=>p[0]===10);f.enter(portal,[0,0,0]);f.use(e,e.approach);expect(f.stop()).toEqual(e.approach);
  const a=adapter({issues:[]},()=>false);a.r.fitness.portal=portal;a.r.fitness.equipment=e;expect(a.r.key('escape')).toBe(false);expect(a.say).toHaveBeenCalled();a.r.dispose();a.avatar.dispose();
+});
+it('preserves the fitness scene while walking between equipment and marks only committed portal or seat moves',()=>{
+ const sports=parseV12('sports',JSON.parse(fs.readFileSync('public/data/sports.json','utf8'))) as SportsData;
+ const fitness=parseV12('fitness',JSON.parse(fs.readFileSync('public/data/interiors/fitness.json','utf8'))) as NonNullable<V12Data['fitness']>;
+ const portal=sports.portals[0],scene=fitness.scenes.find(s=>s.id===portal.interiorSceneId)!;
+ const equipment=sports.equipment.find(e=>e.kind==='stationary-bike')!;
+ let free=false;
+ const a=adapter({fitness,sports,issues:[]},()=>free);
+ const run=(id:string,foot:T.Vector3)=>a.r.actions(foot).find(x=>x.id===id)!.run();
+ try {
+  const trigger=new T.Vector3(...portal.exteriorTrigger);
+  run('v12:'+portal.id,trigger);
+  expect(a.r.presentationContext().interiorSceneId).toBeUndefined();
+  expect(a.markDiscontinuity).not.toHaveBeenCalled();
+  free=true;run('v12:'+portal.id,trigger);
+  expect(a.r.presentationContext()).toMatchObject({fitnessPortalId:portal.id,interiorSceneId:scene.id,mode:{kind:'walk'}});
+  run('v12:'+equipment.id,new T.Vector3(...equipment.approach));
+  expect(a.r.presentationContext()).toMatchObject({interiorSceneId:scene.id,equipmentKind:'stationary-bike',mode:{kind:'exercise',equipmentId:equipment.id}});
+  a.r.update(.1,new T.Vector3(),[],'day',{kind:'walk'});
+  expect(a.markDiscontinuity).toHaveBeenCalledTimes(2);
+  free=false;a.r.key('escape');
+  expect(a.markDiscontinuity).toHaveBeenCalledTimes(2);
+  free=true;a.r.key('escape');
+  expect(a.r.presentationContext()).toMatchObject({interiorSceneId:scene.id,mode:{kind:'walk'}});
+  run('v12:exit-fitness',new T.Vector3(...scene.exitPoint));
+  expect(a.r.presentationContext().interiorSceneId).toBeUndefined();
+  expect(a.markDiscontinuity).toHaveBeenCalledTimes(4);
+ } finally {a.r.dispose();a.avatar.dispose();}
 });
 it('M6 malformed optional facility attributes cannot crash rendering or the legacy scene',()=>{
  const base={id:'field',kind:'baseball',polygon:[[0,0],[5,0],[5,5],[0,5]]};

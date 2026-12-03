@@ -1,0 +1,85 @@
+.walk-party-room {
+  margin-block: 16px 4px;
+  padding-block-start: 14px;
+  border-block-start: 2px solid #2a2c4a22;
+  color: var(--ui-ink, #1d2a3a);
+}
+.walk-party-title, .walk-party-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.walk-party-heading {
+  margin: 0 auto 0 0;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+}
+.walk-party-code-label, .walk-party-details, .walk-party-phase, .walk-party-feedback, .walk-party-invite-hint {
+  color: var(--ui-ink-soft, #56657a);
+  font-size: 13px;
+}
+.walk-party-code {
+  color: var(--ui-ink, #1d2a3a);
+  font-size: 16px;
+  letter-spacing: .1em;
+  font-variant-numeric: tabular-nums;
+}
+.walk-party-phase { margin: 4px 0 8px; }
+.walk-party-invite-hint { margin: 6px 0 0; }
+.walk-party-members { margin: 0; padding: 0; list-style: none; }
+.walk-party-self { padding: 5px 0; font-weight: 600; }
+.walk-party-member {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 3px 0;
+  border-block-start: 1px solid #2a2c4a22;
+}
+.walk-party-person {
+  display: grid;
+  margin-inline-end: auto;
+  min-width: 0;
+  line-height: 1.45;
+}
+.walk-party-name, .walk-party-details { overflow-wrap: anywhere; }
+.walk-party-member::before, .walk-party-nameplate::before {
+  content: '';
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border: 1px solid var(--ui-line, #2a2c4a);
+  border-radius: 50%;
+  background: var(--mate-color, #2c7f91);
+}
+.walk-party-room .walk-button { padding-inline: 12px; white-space: nowrap; }
+.walk-party-room .walk-button:disabled { opacity: .6; cursor: default; }
+.walk-party-show-names {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.walk-party-show-names input { width: 18px; height: 18px; margin: 0; accent-color: var(--ui-sea, #2c7f91); }
+.walk-party-feedback:empty { display: none; }
+.walk-party-nameplate {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 9;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 2px solid var(--ui-line, #2a2c4a);
+  border-radius: 999px;
+  background: var(--ui-paper, #fbf6ea);
+  color: var(--ui-ink, #1d2a3a);
+  font: 700 13px/1.35 'Noto Sans TC', system-ui, sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
+.walkthrough:has(.walk-menu:not([hidden])) .walk-party-nameplate { visibility: hidden; }

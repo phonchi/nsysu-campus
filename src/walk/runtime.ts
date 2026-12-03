@@ -44,6 +44,9 @@ import { hudTemplate, drawFloorMinimap, makeDoorSign, safe } from './hud';
 import { ContextTips, FirstRunGuide, helpShortcut, type TipId } from './help';
 import { startLoadingTips } from './loading-tips';
 import { showInAppBrowserNotice } from './in-app-browser';
+import { loadConfirmedParty, partyInviteUrl, rememberHostedInvite, type PartyLaunch } from '../app/walk-party-launch';
+import { partyConfirmationCopy } from '../app/walk-party-copy';
+import type { WalkParty } from '../multiplayer/party';
 import { lockedSaves } from '../story/save-guard';
 import { toonify, toonMaterial } from '../render/toon';
 import { PostPipeline, POST_LOOKS, lerpLook } from '../render/post';
@@ -122,7 +125,7 @@ function capsuleFigure() {
   return g;
 }
 
-export interface WalkOptions { target?: string; story?: boolean; overview?: boolean }
+export interface WalkOptions { target?: string; story?: boolean; overview?: boolean; party?: PartyLaunch }
 
 export function configureShaderChecks(renderer:{debug:Pick<T.WebGLRenderer['debug'],'checkShaderErrors'>},dev=import.meta.env.DEV) {
   renderer.debug.checkShaderErrors=dev;
@@ -233,7 +236,12 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   const get = <E extends HTMLElement>(s: string) => host.querySelector<E>(s)!;
   /** Writing the same text still dirties layout; the HUD refreshes many times a second. */
   const setText = (el: HTMLElement, text: string) => { if (el.textContent !== text) el.textContent = text; };
-  showInAppBrowserNotice(host);
+  let party: WalkParty | undefined;
+  let partyBikeSource: T.Object3D | undefined;
+  // Keep only the ownership-registry reader so QA can inspect the room after disposal.
+  let readPartyResources: WalkParty['resources'] | undefined;
+  let cancelPendingParty = () => {};
+  showInAppBrowserNotice(host, navigator.userAgent, () => party?.inviteLink ?? partyInviteUrl(opts.party));
   const stopLoadingTips = startLoadingTips(get('.walk-loading'), async () => ({
     chapters: await loadJson<{ dialogues: Record<string, { text: string }[]> }>('data/chapters.json', '故事資料').catch(() => undefined),
     campus: await loadJson<{ stories: { text: string; sources?: unknown[] }[] }>('data/campus-info.json', '校園資訊').catch(() => undefined),
@@ -643,6 +651,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   });
   const gestures=new GestureMenu(host,id=>{
     avatar.gesture(id);
+    party?.gesture(id);
     npcs?.reactToGesture(id,physics.position,avatar.heading,target=>{
       const from=physics.position.clone().add(new T.Vector3(0,1.3,0)),to=target.clone().add(new T.Vector3(0,1.3,0));
       return physics.sweep(from,to,.04)>=from.distanceTo(to)-.45;
@@ -715,12 +724,13 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     if(candidate) executeInteraction(candidate);
     else say('靠近人物或互動物件後按 E；多個項目可點清單或按數字鍵。',2500);
   }
-  function resetToSpawn() { clearAuto(); if(!moveSafely(world.spawn)) { say('起點附近沒有安全落點，請稍後再試或返回校園地圖。',7000); return; } clearPassenger();v12?.reset();gestures.close();recoveryFailed=false; avatar.face(-Math.PI / 2); rig.yaw = -Math.PI / 2; rig.pitch = -.18; rig.snap(physics.position); chooseMode(false); say('已回到理工長廊前的安全位置。'); }
+  function resetToSpawn() { clearAuto(); if(!moveSafely(world.spawn)) { say('起點附近沒有安全落點，請稍後再試或返回校園地圖。',7000); return; } party?.markDiscontinuity();clearPassenger();v12?.reset();gestures.close();recoveryFailed=false; avatar.face(-Math.PI / 2); rig.yaw = -Math.PI / 2; rig.pitch = -.18; rig.snap(physics.position); chooseMode(false); say('已回到理工長廊前的安全位置。'); }
 
   // ---- menu (Esc) ------------------------------------------------------------------------
   const menu = get('.walk-menu');
   get('.walk-menu-search').append(get('.walk-search')); get('.walk-menu-tools').append(get('.walk-toolbar'));
   const menuOpen = () => !menu.hidden;
+  let openPartyConfirmation: (() => void) | undefined;
   function setMenu(open: boolean, tab?: string) {
     menu.hidden = !open;
     if (open) { notebook?.close(); input.release(); /* the map is a glance: guidance stays and resumes on close (motion is paused while the menu is open) */ if (tab !== 'map') { clearAuto(); autoFollow = false; } if (tab) showTab(tab); menu.querySelector<HTMLElement>('[data-tab][aria-selected=true]')?.focus(); }
@@ -744,6 +754,104 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     const a = t.closest<HTMLElement>('[data-action]')?.dataset.action;
     if (a && ['walk', 'overview', 'camera', 'lock', 'sky', 'reset', 'character'].includes(a)) window.setTimeout(() => setMenu(false), 0);
   });
+
+  if (opts.party) {
+    const launch = opts.party;
+    const play = get('[data-pane=play]'), more = get('.walk-menu-more');
+    const entry = document.createElement('button');
+    entry.type = 'button'; entry.className = 'walk-button'; entry.textContent = '同行';
+    more.prepend(entry);
+    const form = document.createElement('form');
+    form.hidden = true;
+    form.className = 'walk-party-confirm';
+    let storedFragment = launch.fragment;
+    const copy = partyConfirmationCopy(launch.fragment !== '#mp');
+    // Static copy only. Player-supplied text is assigned through the input value or textContent.
+    form.innerHTML = `<h3>${copy.title}</h3><p>${copy.privacy}</p><p>${copy.storage}</p>
+      <label>${copy.label}<input type="text" autocomplete="off" aria-describedby="walk-party-name-hint" placeholder="${copy.placeholder}"></label>
+      <small id="walk-party-name-hint">${copy.nameHint}</small>
+      <div><button class="walk-button primary" type="submit">${copy.confirm}</button>
+      <button class="walk-button" type="button" data-party-cancel>${copy.cancel}</button></div>`;
+    const mount = document.createElement('div');
+    mount.className = 'walk-party-panel';
+    const feedback = document.createElement('p');
+    feedback.className = 'walk-menu-note'; feedback.setAttribute('role', 'status'); feedback.hidden = true;
+    play.prepend(feedback, form, mount);
+    const nickname = form.querySelector('input')!, submit = form.querySelector('button')!;
+    let generation = 0;
+    const resetEntry = () => {
+      generation++;
+      form.hidden = true; entry.hidden = false; submit.disabled = false;
+    };
+    cancelPendingParty = resetEntry;
+    openPartyConfirmation = () => {
+      if (party || !form.hidden) return;
+      setMenu(true, 'play');
+      feedback.hidden = true;
+      nickname.value = look().nickname;
+      entry.hidden = true; form.hidden = false;
+      form.scrollIntoView({block: 'nearest'});
+      // Focusing a button avoids raising the phone keyboard before the user asks to edit.
+      submit.focus();
+    };
+    entry.addEventListener('click', openPartyConfirmation);
+    form.querySelector('[data-party-cancel]')!.addEventListener('click', () => {
+      resetEntry(); setMenu(false);
+      get(walking ? '.walk-hudbar [data-action=menu]' : '.walk-welcome [data-action=start]').focus();
+    });
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (form.hidden || submit.disabled || party || !alive) return;
+      const ticket = ++generation, profile = { ...look(), nickname: nickname.value };
+      submit.disabled = true;
+      try {
+        const module = await loadConfirmedParty(launch);
+        if (!module || !alive || ticket !== generation) return;
+        const room = await module.prepareParty({
+          host, scene, loadCharacter: body => gltf.loadAsync(asset(`models/characters/${modelFor(body)}.glb`)),
+          locate: module.floorLookup(world.floors, inverseFrames, structure.stairCores),
+          cloneVehicle: kind => kind === 'bike' ? partyBikeSource?.clone(true) : v12?.clonePartyCraft(kind),
+          clonePaddle: kind => v12?.clonePartyPaddle(kind),
+          destinationLabel: (carrier, id) => {
+            if (carrier === 'bus') return v12Data.bus?.stops.find(stop => stop.id === id)?.name;
+            const floor = floorById.get(id);
+            if (!floor) return;
+            const name = campusData.find(b => b.id === floor.buildingId)?.name ?? floor.buildingId;
+            return `${name} ${floor.data.label}`;
+          },
+          floorLabel: (building, floor, sameBuilding) => {
+            const name = campusData.find(b => b.id === building)?.name;
+            const record = floor && floorById.get(floor);
+            if (!record || record.buildingId !== building) return name;
+            return sameBuilding || !name ? record.data.label : `${name} ${record.data.label}`;
+          },
+          hosted: fragment => {
+            if (alive && ticket === generation && rememberHostedInvite(fragment, storedFragment)) storedFragment = fragment;
+          },
+          finished: message => {
+            if (ticket !== generation) return;
+            party?.dispose();
+            party = undefined;
+            resetEntry();
+            const text = message ?? '已離開同行房間，繼續單人導覽。';
+            feedback.textContent = text; feedback.hidden = false;
+            if (!menuOpen()) say(text, 6500);
+          },
+        }, launch, profile);
+        if (!alive || ticket !== generation) { room.dispose(); return; }
+        form.hidden = true;
+        party = room;
+        readPartyResources = room.resources;
+        room.join();
+      } catch {
+        if (!alive || ticket !== generation) return;
+        party?.dispose(); party = undefined; resetEntry();
+        const text = '無法開啟同行房間，仍可繼續單人導覽。';
+        feedback.textContent = text; feedback.hidden = false;
+        if (!menuOpen()) say(text, 6500);
+      }
+    });
+  }
 
   // ---- photo mode (P) --------------------------------------------------------------------
   const photo = new PhotoMode({
@@ -796,6 +904,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     if (!alive) { disposeObject(g.scene); return; }
     toonify(g.scene);
     // Stand: three parked bikes and a sign; the ridden bike is a fourth copy under the avatar.
+    partyBikeSource = g.scene;
     const parked:T.Object3D[]=[];
     for (let k = 0; k < 3; k++) { const c = g.scene.clone(); c.position.set(k * .7 - .7, 0, 0); c.rotation.y = Math.PI / 2; bike.standGroup.add(c); parked.push(c); }
     const sign = makeDoorSign('租借腳踏車 E'); sign.position.set(0, 1.6, -.6); sign.rotation.y = Math.PI; bike.standGroup.add(sign); parked.push(sign);
@@ -873,7 +982,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     zoom(d) { if(v12?.locked||passenger.carried||gestures.open)return; if (photo.active) photo.zoom(d); else rig.zoom(d); },
     canLook: () => !overview && !v12?.locked && !passenger.carried && !gestures.open,
   });
-  v12=new V12Runtime({host,scene,data:v12Data,physics,avatar,asset,say,ground:(x,z)=>terrainRef!.heightAt(x,z),cue:id=>sound.cue(id),params:new URLSearchParams(location.search),inTown:(x,z)=>{const d=structure.context.hamasen?.polygon;return !!d&&insideWater([x,z],d);},modeChanged:()=>{
+  v12=new V12Runtime({host,scene,data:v12Data,physics,avatar,asset,say,markDiscontinuity:()=>party?.markDiscontinuity(),ground:(x,z)=>terrainRef!.heightAt(x,z),cue:id=>sound.cue(id),params:new URLSearchParams(location.search),inTown:(x,z)=>{const d=structure.context.hamasen?.polygon;return !!d&&insideWater([x,z],d);},modeChanged:()=>{
     if(document.pointerLockElement)document.exitPointerLock();if(campusEvents?.activity)cancelCampusActivity();clearAuto(true);input.release();bike.riding=false;avatar.riding=false;avatar.setSeated(false);physics.setRiding(false);passenger.clear();rig.snap(physics.position);rig.protect();
   }});
   startupJobs.push(v12.load());
@@ -912,8 +1021,8 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     const target = e.target as HTMLElement;
     if((passenger.carried||v12?.locked)&&!target.closest('[data-stop],[data-bus-dest],[data-lift-hold],[data-action=door],[data-action=exit],[data-action=reset],[data-action=menu],[data-action=menu-close]'))return;
     const bodyBtn = target.closest<HTMLElement>('[data-body]'), palBtn = target.closest<HTMLElement>('[data-palette]');
-    if (bodyBtn) { if (bodyBtn.dataset.body !== look().body) { campus.setPlayer({ body: bodyBtn.dataset.body as Body, palette: 0 }); markChar(); loadCharacter(); } return; }
-    if (palBtn) { campus.setPlayer({ palette: Number(palBtn.dataset.palette) }); markChar(); loadCharacter(); return; }
+    if (bodyBtn) { if (bodyBtn.dataset.body !== look().body) { campus.setPlayer({ body: bodyBtn.dataset.body as Body, palette: 0 }); markChar(); loadCharacter(); party?.appearance(look().body, look().palette); } return; }
+    if (palBtn) { campus.setPlayer({ palette: Number(palBtn.dataset.palette) }); markChar(); loadCharacter(); party?.appearance(look().body, look().palette); return; }
     const place = target.closest<HTMLElement>('[data-place]')?.dataset.place;
     if (place) { setMenu(false); walkOutdoor(place); return; }
     const destination = target.closest<HTMLElement>('[data-destination]')?.dataset.destination;
@@ -1045,6 +1154,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       if (point) places.set(place, { id: `stamp:${place}`, kind: 'stamp', x: point.x, y: point.y, z: point.z, label: `章戳・${stamp.name}` });
     }
     out.push(...places.values());
+    if (party) out.push(...party.markers());
     return out;
   };
   renderMap = coalesceMapDraw(() => {
@@ -1174,7 +1284,9 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       if (score < best) { best = score; nearestBuilding = b.id; }
     }
     currentFloor = world.floors.filter(f => f.buildingId === nearestBuilding && f.y <= foot.y + .65).sort((a, b) => b.y - a.y)[0] ?? world.floors.find(f => f.buildingId === nearestBuilding)!;
-    const selected = floorById.get(floorSelect.value), floorRecord = overview && selected ? selected : currentFloor;
+    const selected = floorById.get(floorSelect.value);
+    const partyFloor = party?.localPlace.floor;
+    const floorRecord = overview && selected ? selected : (!overview && partyFloor && floorById.get(partyFloor)) || currentFloor;
     const buildingName = campusData.find(b => b.id === nearestBuilding)!.name;
     placeIndoors = best < .5;
     const district=structure.context.hamasen?.polygon;
@@ -1197,16 +1309,17 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       }
     }
     const minimapGoal = (autoPath.length ? autoPath.at(-1) : undefined) ?? guideOverride?.point ?? director?.goal();
+    const mates = party?.markers();
     let drewCampusMap = false;
-    if ((overview && floorSelect.value === 'all') || (!overview && best >= 4)) {
+    if ((overview && floorSelect.value === 'all') || (!overview && (party ? !partyFloor : best >= 4))) {
       const center = overview ? orbit.target : foot, heading = overview ? Math.atan2(camera.position.x - orbit.target.x, camera.position.z - orbit.target.z) : rig.yaw;
-      drewCampusMap = minimapSheet.draw(ctx, center, heading, minimapGoal, undefined, undefined, busMarkers);
+      drewCampusMap = minimapSheet.draw(ctx, center, heading, minimapGoal, undefined, undefined, mates?.length ? [...busMarkers, ...mates] : busMarkers);
       if (!drewCampusMap && campusUi) {
-        campusUi.drawMinimap(ctx, center, heading);
+        campusUi.drawMinimap(ctx, center, heading, undefined, undefined, mates);
         drewCampusMap = true;
       }
     }
-    if (!drewCampusMap) drawFloorMinimap(ctx, world, floorRecord, foot, rig.yaw, autoPath, inverseFrames.get(floorRecord.buildingId)!, minimapGoal);
+    if (!drewCampusMap) drawFloorMinimap(ctx, world, floorRecord, foot, rig.yaw, autoPath, inverseFrames.get(floorRecord.buildingId)!, minimapGoal, mates);
     const lift=cabinLift();if(lift&&!photo.active&&!gestures.open)showLift(lift);else {liftPanel.hidden=true;panelLift=undefined;}
   }
   function placeSign(door: WorldDoor) {
@@ -1218,6 +1331,8 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   }
 
   function close() {
+    cancelPendingParty();
+    party?.dispose(); party = undefined;
     clearPassenger();v12?.dispose();gestures.dispose();alive = false; stopLoadingTips(); campusUi?.dispose(); clearTimeout(statusTimer); cancelAnimationFrame(frameId);
     characterQa.dispose(); input.dispose(); window.removeEventListener('keydown',captureRhythmKey,{capture:true});document.removeEventListener('visibilitychange', soundVisibility); window.removeEventListener('campus-storage-error',storageFailed); window.removeEventListener('resize', resize); orbit.dispose(); navigation?.dispose();
     eventQueue.clear(); npcs?.releaseAllBorrowed(); eventInvite.remove();
@@ -1703,6 +1818,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     if(!moveSafely(p.clone().setY(reference+.15),face)) { say('目的地附近沒有安全落點，這次移動尚未完成；請改用步道前往。',7000);return false; }
     clearPassenger();v12?.reset();gestures.close();recoveryFailed=false;if(bike.riding)rig.protect();bike.riding=false;
     const yaw=face?Math.atan2(-(face.x-p.x),-(face.z-p.z)):rig.yaw;
+    party?.markDiscontinuity();
     avatar.face(yaw);rig.yaw=yaw;rig.snap(physics.position);return true;
   }
   startupJobs.push((async () => {
@@ -2041,7 +2157,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       physics.step(direction, dt, jump, bike.riding ? RIDE_SPEED * speedScale : input.running && !autoPath.length ? RUN_SPEED : WALK_SPEED);
       jumped = jump && wasGround && !physics.onGround;
       if (pendingDestination && physics.onGround) { const d = pendingDestination; pendingDestination = undefined; goTo(d); }
-      if (physics.position.y < -20 && !v12?.fitness.portal) { clearAuto();if(physics.recoverSafe() || moveSafely(world.spawn)) {rig.snap(physics.position);say('已回到最近的安全位置。');}else{recoveryFailed=true;setMenu(true,'play');say('目前找不到安全落點，已暫停移動；請使用回到起點或返回校園地圖。',0);} }
+      if (physics.position.y < -20 && !v12?.fitness.portal) { clearAuto();if(physics.recoverSafe() || moveSafely(world.spawn)) {party?.markDiscontinuity();rig.snap(physics.position);say('已回到最近的安全位置。');}else{recoveryFailed=true;setMenu(true,'play');say('目前找不到安全落點，已暫停移動；請使用回到起點或返回校園地圖。',0);} }
     }
     v12?.afterMovement(motionPaused?0:dt,externalMode);
     const speed = Math.hypot(physics.position.x - previous.x, physics.position.z - previous.z) / Math.max(dt, 1e-3);
@@ -2052,6 +2168,13 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     v12?.afterAvatar();
     if (bike.riding && !avatar.riding) { bike.riding = false; physics.setRiding(false, avatar.heading); say('前後輪無法同時貼住路面，已下車步行。', 2500); }
     if(wasRiding&&!bike.riding)rig.protect();
+    if (party) {
+      const context = v12?.presentationContext();
+      const lift = passenger.presentation(world, physics.position, !bike.riding && (!context || context.mode.kind === 'walk') && !context?.interiorSceneId);
+      party.present(time, avatar, physics.position, lift.mode, {
+        v12: context, riding: bike.riding, talking: !!director?.ui.dialogueOpen, liftDestination: lift.destination,
+      });
+    }
     animateDoors(world.doors, physics.position, dt);
     physics.setCameraObstacles(doorCameraObstacles(world.doors,physics.position));
     if(routesValidated)npcs?.update(dt, physics.position,eventPaused());
@@ -2152,6 +2275,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     fill.position.set(physics.position.x, physics.position.y + 2.6, physics.position.z);
     fill.intensity += ((sky.preset === 'night' ? 4 : sky.preset === 'sunset' ? 1.2 : 0) - fill.intensity) * Math.min(1, dt * 2);
     animateCampus(world, time);
+    party?.render(time, dt, camera, !overview && !menuOpen() && !notebook?.open && !photo.active);
     campusUi?.update(camera, overview, physics.position, time);
     const look = lerpLook(POST_LOOKS[sky.fromPreset], POST_LOOKS[sky.preset], sky.progress);
     if (post) { post.look = look; post.render(scene, camera); }
@@ -2168,8 +2292,12 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   // Read-only acceptance hooks: observations and real input paths, never hidden teleport navigation.
   (window as unknown as { campusWalk: unknown }).campusWalk = {
     get position() { return physics.position.toArray(); },
+    get party() {
+      return party?.qa() ?? { phase: 'offline', members: [],
+        resources: readPartyResources?.() ?? Object.freeze({mixers: 0, skeletons: 0, paletteTextures: 0, sourceLeases: 0}) };
+    },
     get lifts(){return world.lifts.map(l=>l.runtime.snapshot);},
-    get motion(){return v12?.ownsMotion?v12.mode:bike.riding?{kind:'bike'}:passenger.motion;},
+    get motion(){return v12?.ownsMotion?v12.mode:passenger.carried?passenger.motion:bike.riding?BIKE_MOTION:WALK_MOTION;},
     get water(){return {conditions:v12?.policy.conditions,stamina:v12?.swim.stamina,phase:v12?.swim.phase};},
     get bus(){const b=v12?.bus;return b&&{phase:b.phase,stop:b.stop?.id,route:b.route?.id,position:b.position.toArray(),visible:b.visible,progress:b.rideProgress,notice:b.notice,destinations:b.phase==='onboard'?b.destinations().map(d=>({name:d.name,route:d.routeId,via:d.via})):[]};},
     get mode() { return { overview, cameraMode:rig.mode, firstPerson: rig.firstPerson, walking, running: input.running, locked: rig.locked, tier }; },
@@ -2294,7 +2422,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     get tunnelProfile() { if (!QA || !uiPlacements?.tunnel || !terrainRef) return undefined; const p=fullTunnelProfile(uiPlacements.tunnel,(x,z)=>terrainRef!.heightAt(x,z)); return {length:p.length,sections:p.sections.map(s=>({position:s.position.toArray(),tangent:s.tangent.toArray(),right:s.right.toArray(),distance:s.distance}))}; },
     get tunnel() { if (!QA || !uiPlacements?.tunnel || !terrainRef) return undefined; const p=fullTunnelProfile(uiPlacements.tunnel,(x,z)=>terrainRef!.heightAt(x,z)); return {length:p.length,west:p.west.toArray(),east:p.east.toArray(),westYaw:p.westYaw,eastYaw:p.eastYaw}; },
     get readiness() { return {...featureStatus,worldReady:routesValidated,routesValidated,propsReady,legacyPropsReady,bikeStandReady,landmarksReady,vegetationReady:growable?.ready ?? false,rideReady:avatar.rideReady}; },
-    get renderStats() { return { programs:renderer.info.programs?.length??0, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries }; },
+    get renderStats() { return { programs:renderer.info.programs?.length??0, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures }; },
     /** Visible drawables grouped by their nearest named ancestor, for draw-call budgeting. */
     drawBreakdown() {
       const groups = new Map<string, { draws: number; tris: number }>();
@@ -2344,4 +2472,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     wait();
   } else if (opts.overview) chooseMode(true);
   else if (opts.story) chooseMode(false);
+  if (opts.party && opts.party.fragment !== '#mp') {
+    openPartyConfirmation?.();
+  }
 }

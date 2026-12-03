@@ -36,6 +36,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Build project site
+        # 同行模式 (v13) relay. The entry stays hidden unless the URL carries #mp or an invite fragment.
+        env:
+          VITE_MP_RELAY_URL: wss://habbit-mp-relay.steve2003121.workers.dev
         run: npm run build -- --base=/nsysu-campus/
       - name: Drop build evidence the game never fetches
         # Vite copies public/ verbatim. Keep the 14 walkthrough files the runtime reads

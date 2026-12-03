@@ -50,10 +50,15 @@ it('physically boards one car, carries continuously, releases and walks out at t
   for(let i=0;i<75&&!insideLift(lift,physics.position,.32);i++)advance(new T.Vector3(1,0,0));
   // Move clear of both the landing sensor and the inside face of the door.
   for(let i=0;i<30;i++)advance(new T.Vector3(1,0,0));expect(insideLift(lift,physics.position,.3)).toBe(true);
+  expect(passenger.presentation(world,physics.position,true).destination).toBeUndefined();
   const teleport=vi.spyOn(physics,'teleport');lift.runtime.select('F2');let previous=physics.position.y,sawCarried=false;
+  expect(passenger.presentation(world,physics.position,true)).toMatchObject({mode:{kind:'carried',carrier:'lift'},destination:'F2'});
   for(let i=0;i<600;i++){advance();sawCarried ||= passenger.carried;expect(Math.abs(physics.position.y-previous)).toBeLessThan(.08);previous=physics.position.y;if(lift.runtime.snapshot.phase==='open'&&lift.runtime.snapshot.atFloorId==='F2')break;}
   expect(sawCarried).toBe(true);expect(teleport).not.toHaveBeenCalled();expect(passenger.carried).toBe(false);expect(physics.position.y).toBeCloseTo(3.78,1);
+  // Door opening releases local input; peers still see the rider in transit until they step outside.
+  expect(passenger.presentation(world,physics.position,true)).toMatchObject({mode:{kind:'carried',carrier:'lift'},destination:'F2'});
   for(let i=0;i<100&&physics.position.x>-1.8;i++)advance(new T.Vector3(-1,0,0));expect(physics.position.x).toBeLessThan(-1.6);expect(physics.position.y).toBeCloseTo(3.78,1);passenger.clear();expect(passenger.motion).toEqual({kind:'walk'});
+  expect(passenger.presentation(world,physics.position,true).mode.kind).toBe('walk');
  }finally{physics.dispose();}
 });
 it('selects ±60° nearest primary and two nods, while seated/dialogue NPCs only nod',()=>{
@@ -106,6 +111,26 @@ function scaledLift(scale:number,gap:boolean){
  const spec:LiftSpec=gap?{...old,stops:twoStops.map(s=>({...s,approach:[-2,0] as [number,number],landingDoor:{center:[-1.2,0] as [number,number],tangent:[0,1] as [number,number],clearWidth:.9}})),shaftPolygon:[[-1.2,-1.2],[1.2,-1.2],[1.2,1.2],[-1.2,1.2]],cabinSize:[1.8,1.8]}:{...old,stops:twoStops};
  const lift=makeWorldLift(normalizeLift(spec,'SC'),frame,new Map(),parent);parent.updateMatrixWorld(true);syncLift(lift);return {lift,frame,parent};
 }
+it('clears the presentation latch on reset or disable, without releasing an actual rider',()=>{
+ const {lift}=scaledLift(1.4,true),world={lifts:[lift]},passenger=new LiftPassenger();
+ const deep=lift.car.localToWorld(new T.Vector3(0,0,0));
+ const sill=lift.car.localToWorld(new T.Vector3(-lift.geometry.cabinSize[0]/2,0,0));
+ const shown=(foot:T.Vector3,enabled=true)=>passenger.presentation(world,foot,enabled).mode.kind;
+ expect(shown(deep)).toBe('carried');
+ expect(shown(sill)).toBe('carried');
+ expect(shown(sill,false)).toBe('walk');
+ expect(shown(sill)).toBe('walk');
+ expect(shown(deep)).toBe('carried');
+ passenger.clear();
+ expect(shown(sill)).toBe('walk');
+ expect(shown(deep)).toBe('carried');
+ passenger.update(world,sill,false);
+ expect(shown(sill)).toBe('walk');
+ lift.runtime.select('F2');
+ expect(passenger.update(world,deep)).toBeDefined();
+ expect(passenger.carried).toBe(true);
+ expect(shown(deep,false)).toBe('carried');
+});
 it('door sensor and passenger zones tile the car and sill in world metres at any scale',()=>{
  for(const scale of [.8,1,1.4])for(const gap of [false,true]){
   const {lift}=scaledLift(scale,gap);lift.runtime.call('F1');for(let i=0;i<90;i++)lift.runtime.update(1/60,{doorway:false});syncLift(lift);

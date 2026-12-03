@@ -130,22 +130,44 @@ export function liftDeparting(s:LiftSnapshot){
 export class LiftPassenger {
  motion:MotionMode={kind:'walk'};
  private lift?:WorldLift;
+ private visualCabin?:{lift:WorldLift;arrived:boolean};
  private anchor=new CarrierAnchor();
  get carried(){return this.motion.kind==='carried';}
+ /** Visual occupancy persists while a rider can walk out of the open car. Does not lock input. */
+ presentation(world:Pick<WalkWorld,'lifts'>,foot:T.Vector3,includeStanding:boolean):{mode:MotionMode;destination?:string}{
+  if(!includeStanding)this.visualCabin=undefined;
+  else if(!this.lift&&(!this.visualCabin||!insideLift(this.visualCabin.lift,foot,-PASSENGER_MARGIN))){
+   // Enter once the capsule is inside the sill; retain the car until the capsule
+   // clears it. insideLift converts each world-metre margin to this car's scale.
+   const entered=world.lifts.find(l=>insideLift(l,foot,PASSENGER_MARGIN));
+   this.visualCabin=entered?{lift:entered,arrived:false}:undefined;
+  }
+  const lift=this.lift??this.visualCabin?.lift;
+  if(!lift)return {mode:this.motion};
+  const mode:MotionMode=this.carried?this.motion:{kind:'carried',carrier:'lift',id:lift.id,localAnchor:lift.car.worldToLocal(foot.clone()).toArray()};
+  const state=lift.runtime.snapshot;
+  const arriving=this.carried&&(state.phase==='arrived'||state.phase==='opening');
+  const destination=arriving ? state.atFloorId : lift.runtime.destinationFloor ?? (this.visualCabin?.arrived ? state.atFloorId : undefined);
+  return {mode,destination:destination??undefined};
+ }
  updateCamera(camera:T.PerspectiveCamera){if(this.lift&&this.carried)setLiftCamera(this.lift,camera);}
  /** World yaw (camera-rig convention, forward = (-sin, 0, -cos)) that faces the car door, while carried. */
  doorYaw(){if(!this.lift||!this.carried)return undefined;return liftDoorYaw(this.lift);}
  update(world:Pick<WalkWorld,'lifts'>,foot:T.Vector3,enabled=true):T.Vector3|undefined {
+  if(this.visualCabin&&(!enabled||!insideLift(this.visualCabin.lift,foot,-PASSENGER_MARGIN)))this.visualCabin=undefined;
   if(this.lift&&this.motion.kind==='carried'){
    const p=this.anchor.follow(this.lift.car),s=this.lift.runtime.snapshot;
-   if(s.phase==='open'||(s.phase==='idle'&&!s.requestedFloorIds.length))this.clear();return p;
+   if(s.phase==='open'||(s.phase==='idle'&&!s.requestedFloorIds.length)){
+    const arrived=this.lift;this.clear();this.visualCabin={lift:arrived,arrived:true};
+   }
+   return p;
   }
   if(enabled)for(const lift of world.lifts){
    if(liftDeparting(lift.runtime.snapshot)&&insideLift(lift,foot,PASSENGER_MARGIN)){
     this.anchor.capture(lift.car,foot);this.anchor.local[1]=0;
-    this.lift=lift;this.motion={kind:'carried',carrier:'lift',id:lift.id,localAnchor:this.anchor.local};return this.anchor.follow(lift.car);
+    this.visualCabin=undefined;this.lift=lift;this.motion={kind:'carried',carrier:'lift',id:lift.id,localAnchor:this.anchor.local};return this.anchor.follow(lift.car);
    }
   }
  }
- clear(){this.lift=undefined;this.anchor.clear();this.motion={kind:'walk'};}
+ clear(){this.lift=undefined;this.visualCabin=undefined;this.anchor.clear();this.motion={kind:'walk'};}
 }

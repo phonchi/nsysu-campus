@@ -2,10 +2,11 @@
 import * as T from 'three';
 import type { WalkWorld } from './walk-world';
 import type { CampusStructure, Point2, WalkBuilding } from './walk-types';
-import { LabelLayer, type CampusLabel } from './walk-labels';
+import { LABEL_HUD_SELECTOR, LabelLayer, type CampusLabel } from './walk-labels';
 import { FACULTY, BUILDING_FACULTY, PALETTE } from './walk-materials';
 import { PLAY_BOUNDS } from './world/terrain';
 import { landmarkUiLabels, nearbyLandmarkUi, type LandmarkUiOptions } from './campus-label-catalog';
+import { drawMateMarker, type MapMarker } from './walk/minimap';
 
 import { hamasenCardCategory, hamasenMarkerStyle, type HamasenPlace } from './map/map-landmarks';
 
@@ -99,7 +100,7 @@ export class CampusUi {
  private readonly dummy=new T.Object3D();private lastAvoid=-1e9;private avoid:DOMRect[]=[];
  update(camera:T.PerspectiveCamera,overview:boolean,foot:T.Vector3,time:number){
   if(!overview)this.labels.setFocused(undefined);
-  if(time-this.lastAvoid>500){this.lastAvoid=time;this.avoid=[...this.host.querySelectorAll<HTMLElement>('.walk-topbar,.walk-location,.walk-v12-status:not([hidden]),.q-hint:not([hidden]),.walk-floor-label,.walk-minimap,.walk-actions,.walk-stories,.walk-card:not([hidden]),.walk-welcome:not([hidden])')].filter(e=>e.offsetParent).map(e=>e.getBoundingClientRect());}
+  if(time-this.lastAvoid>500){this.lastAvoid=time;this.avoid=[...this.host.querySelectorAll<HTMLElement>(LABEL_HUD_SELECTOR + ',.walk-party-nameplate:not([hidden])')].filter(e=>e.offsetParent).map(e=>e.getBoundingClientRect());}
   this.labels.update(camera,innerWidth,innerHeight,overview,this.avoid);
   this.nearStory=undefined;
   this.info.stories.forEach((s,i)=>{const p=this.storyPos[i],found=this.collected.has(s.id);this.dummy.position.set(p.x,p.y+Math.sin(time*.002+i)*.18,p.z);this.dummy.rotation.set(0,time*.0012+i,0);const k=found?.55:1;this.dummy.scale.set(k,k*1.4,k);this.dummy.updateMatrix();this.markers.setMatrixAt(i,this.dummy.matrix);
@@ -118,12 +119,16 @@ export class CampusUi {
   for(const b of this.structure.context.landmarks)poly(b.polygon,'#d79a85');
   for(const f of this.world.floors){if(f.data.level!==1)continue;const m=this.world.frames.get(f.buildingId)!;poly(f.data.outline.map(([x,z])=>{const v=new T.Vector3(x,0,z).applyMatrix4(m);return [v.x,v.z] as Point2;}),FACULTY[BUILDING_FACULTY[f.buildingId]??'science'].band);}
  }
- drawMinimap(ctx:CanvasRenderingContext2D,foot:T.Vector3,yaw:number,W=280,H=220){
+ drawMinimap(ctx:CanvasRenderingContext2D,foot:T.Vector3,yaw:number,W=280,H=220,mates?:readonly MapMarker[]){
   const [x0,z0]=PLAY_BOUNDS,k=this.mapScale*2.2;ctx.save();ctx.fillStyle='#183a40';ctx.fillRect(0,0,W,H);
   ctx.translate(W/2,H/2);ctx.scale(2.2,2.2);ctx.translate(-(foot.x-x0)*this.mapScale,-(foot.z-z0)*this.mapScale);ctx.drawImage(this.map,0,0);ctx.restore();
   ctx.font='12px "Noto Sans TC",sans-serif';ctx.lineWidth=3;ctx.strokeStyle='#fbf6ea';
   for(const label of this.landmarkLabels.filter(l=>['AD','IL','GATE'].includes(l.id))){const x=W/2+(label.position.x-foot.x)*k,y=H/2+(label.position.z-foot.z)*k;if(x<4||x>W-8||y<20||y>H-30)continue;const text=label.id==='GATE'?'校碑':label.name,tx=Math.min(x+5,W-ctx.measureText(text).width-4);ctx.strokeText(text,tx,y);ctx.fillStyle='#173e49';ctx.fillText(text,tx,y);}
   ctx.fillStyle='#f2c94c';this.info.stories.forEach(s=>{if(this.collected.has(s.id))return;const x=W/2+(s.pos[0]-foot.x)*k,y=H/2+(s.pos[1]-foot.z)*k;if(x<0||y<0||x>W||y>H)return;ctx.beginPath();ctx.arc(x,y,3,0,Math.PI*2);ctx.fill();});
+  if(mates)for(const mate of mates){
+   const x=W/2+(mate.x-foot.x)*k,y=H/2+(mate.z-foot.z)*k;
+   if(x>=8&&x<=W-8&&y>=8&&y<=H-8)drawMateMarker(ctx,mate,x,y);
+  }
   ctx.save();ctx.translate(W/2,H/2);ctx.rotate(-yaw);ctx.fillStyle='#173e49';ctx.strokeStyle='#ffffff';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(0,-9);ctx.lineTo(-6,6);ctx.lineTo(6,6);ctx.closePath();ctx.fill();ctx.stroke();ctx.restore();
   ctx.fillStyle='rgba(23,62,73,.9)';ctx.beginPath();ctx.arc(W-22,22,13,0,Math.PI*2);ctx.fill();ctx.fillStyle='#f2c94c';ctx.font='700 13px "Noto Sans TC",sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('N',W-22,22);ctx.textAlign='start';ctx.textBaseline='alphabetic';
   ctx.font='13px "Noto Sans TC",sans-serif';ctx.fillStyle='#173e49';ctx.fillText('全校地圖 · 北朝上',10,H-10);

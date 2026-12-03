@@ -32,8 +32,8 @@ function adapter(){
  const carry=vi.fn((point:T.Vector3)=>position.copy(point));
  const canStand=vi.fn(()=>true),supportAt=vi.fn((_x:number,_z:number,y:number)=>y);
  const physics={position,carry,canStand,supportAt} as unknown as RapierController;
- const modeChanged=vi.fn(),say=vi.fn();
- const runtime=new V12Runtime({host:host as unknown as HTMLElement,scene:new T.Scene(),data:{bus:structuredClone(busData),issues:[]},physics,avatar,asset:p=>p,say,cue:vi.fn(),modeChanged,params:new URLSearchParams()});
+ const modeChanged=vi.fn(),markDiscontinuity=vi.fn(),say=vi.fn();
+ const runtime=new V12Runtime({host:host as unknown as HTMLElement,scene:new T.Scene(),data:{bus:structuredClone(busData),issues:[]},physics,avatar,asset:p=>p,say,cue:vi.fn(),modeChanged,markDiscontinuity,params:new URLSearchParams()});
  cleanup.push(()=>{runtime.dispose();avatar.dispose();});
  const element=(className:string)=>{const found=host.children.find(e=>e.className===className);expect(found,className).toBeDefined();return found!;};
  const panel=element('walk-v12-panel'),overlay=element('walk-v12-busride');
@@ -51,8 +51,29 @@ function adapter(){
   position.fromArray(stop.boardingPoint);
   run(`v12:bus-call-${stop.id}`);advance();run(`v12:bus-board-${stop.id}`);frame(0);
  };
- return {runtime,position,carry,canStand,supportAt,modeChanged,say,panel,overlay,frame,advance,actions,run,callAndBoard};
+ return {runtime,position,carry,canStand,supportAt,modeChanged,markDiscontinuity,say,panel,overlay,frame,advance,actions,run,callAndBoard};
 }
+
+it('reports the chosen destination across a blocked arrival until a real alight succeeds', () => {
+ const a=adapter(),context=()=>a.runtime.presentationContext();
+ a.callAndBoard(origin);
+ expect(context()).toMatchObject({busPhase:'onboard',mode:{kind:'carried',carrier:'bus'}});
+ expect(context().busDestination).toBeUndefined();
+ const target=a.runtime.bus!.destinations()[0].stopId;
+ a.runtime.key('1');
+ expect(context()).toMatchObject({busPhase:'riding',busDestination:target});
+ a.canStand.mockReturnValue(false);
+ a.advance();
+ expect(context()).toMatchObject({busPhase:'onboard',busDestination:target,mode:{kind:'carried',carrier:'bus'}});
+ a.runtime.key('escape');
+ a.advance(2);
+ expect(a.markDiscontinuity).toHaveBeenCalledTimes(1); // only boarding
+ a.canStand.mockReturnValue(true);
+ a.runtime.key('escape');
+ expect(context()).toMatchObject({busPhase:'leaving',mode:{kind:'walk'}});
+ expect(context().busDestination).toBeUndefined();
+ expect(a.markDiscontinuity).toHaveBeenCalledTimes(2);
+});
 
 function destinationButtons(panel:ElementStub){
  return [...panel.innerHTML.matchAll(/<button\b[^>]*\bdata-bus-dest="([^"]+)"[^>]*>/g)].map(match=>match[1]);

@@ -30,6 +30,10 @@ export class LiftRuntime {
  }
  get snapshot():LiftSnapshot {return {id:this.geometry.id,phase:this.phase,atFloorId:this.phase==='moving'?null:this.at,targetFloorId:this.target,
   requestedFloorIds:this.stops.filter(s=>this.requests.has(s.floorId)).map(s=>s.floorId),doorOpen01:this.door,carPositionWorld:[this.center.x,this.y,this.center.z]};}
+ /** Passenger display follows the same stop selection as the car, including intermediate calls. */
+ get destinationFloor():string|undefined {
+  return this.target ?? this.next()?.floorId;
+ }
  call(floorId:string){return this.request(floorId);}
  select(floorId:string){return this.request(floorId);}
  holdOpen(){if(this.phase!=='moving'){this.held=true;if(this.phase==='closing'||this.phase==='idle')this.phase='opening';}}

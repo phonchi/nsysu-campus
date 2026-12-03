@@ -10,7 +10,7 @@ import {SeaPolicyClock,evaluateSea,waterReasons} from './water-policy';
 import {SwimRuntime} from './swim';
 import {WatercraftRuntime,attachPaddle} from './watercraft';
 import {supportedStopPoint} from './bus';
-import {BusService,busLineName,BUS_RIDE_SECONDS} from './bus-call';
+import {BusService,busLineName,BUS_RIDE_SECONDS,type BusPhase} from './bus-call';
 /** Calling/boarding reach around a stop's boarding point; covers the alighting points (≈5.5 m) so a
  * rider who just got off can call the bus back without walking. */
 const BUS_REACH=6;
@@ -21,7 +21,19 @@ import {inside,distance,nearestOnPolygon,SHORE_REACH,validLanding,motionDt} from
 import {safe,makeDoorSign} from './hud';
 import {disposeObject} from '../world/npc';
 export interface V12Action {id:string;label:string;point:T.Vector3;run:()=>void}
-interface Dependencies {host:HTMLElement;scene:T.Scene;data:V12Data;physics:RapierController;avatar:Avatar;asset:(p:string)=>string;say:(s:string)=>void;cue:(id:string)=>void;modeChanged:()=>void;params:URLSearchParams;ground?:(x:number,z:number)=>number;
+export interface V12PresentationContext {
+ readonly mode: MotionMode;
+ readonly busPhase?: BusPhase;
+ readonly busDestination?: string;
+ readonly craft?: 'sup'|'kayak';
+ readonly swimPhase?: SwimRuntime['phase'];
+ readonly waterId?: string;
+ readonly fitnessPortalId?: string;
+ readonly interiorSceneId?: string;
+ readonly equipmentKind?: EquipmentSpec['kind'];
+ readonly surfActive?: boolean;
+}
+interface Dependencies {markDiscontinuity?:()=>void;host:HTMLElement;scene:T.Scene;data:V12Data;physics:RapierController;avatar:Avatar;asset:(p:string)=>string;say:(s:string)=>void;cue:(id:string)=>void;modeChanged:()=>void;params:URLSearchParams;ground?:(x:number,z:number)=>number;
  /** Inside the 哈瑪星 street district: the Sizihwan beach wave line is not shown there. */
  inTown?:(x:number,z:number)=>boolean}
 /** Runtime adapter owns optional modes; legacy walking remains the only other position writer. */
@@ -42,12 +54,32 @@ export class V12Runtime {
  }
  private supported(p:P3){return this.d.physics.supportAt?supportedStopPoint(p,(x,z,y)=>this.d.physics.supportAt(x,z,y),this.d.ground):p;}
  private safe(p:P3){return this.d.physics.canStand(new T.Vector3(...p));}
+ private relocated(){this.d.markDiscontinuity?.();this.changed();}
  private changed(){this.timer.invalidate('移動模式切換');this.d.modeChanged();}
  get mode():MotionMode {
   if(this.bus?.onBoard)return this.bus.motion;
   if(this.swim.water)return {kind:this.swim.phase==='rescue'?'rescue':'swim',waterId:this.swim.water.id};
   if(this.craft.route)return {kind:'watercraft',craftId:this.craft.route.id,type:this.craft.route.craft};
   if(this.fitness.equipment)return {kind:'exercise',equipmentId:this.fitness.equipment.id};return {kind:'walk'};
+ }
+ /** Settled local presentation only. A blocked alight clears trip but keeps the rider at the destination stop. */
+ presentationContext():V12PresentationContext {
+  const bus=this.bus;
+  return {
+   mode:this.mode,
+   busPhase:bus?.phase,
+   busDestination:bus?.trip?.stopId ?? (bus?.onBoard && bus.notice ? bus.stop?.id : undefined),
+   craft:this.craft.route?.craft, swimPhase:this.swim.phase, waterId:this.swim.water?.id ?? this.craft.water?.id,
+   fitnessPortalId:this.fitness.portal?.id, interiorSceneId:this.fitness.portal?.interiorSceneId,
+   equipmentKind:this.fitness.equipment?.kind, surfActive:this.surfActive,
+  };
+ }
+ /** Borrow the authored boat mesh; clone nodes own their transforms, V12 owns geometry and materials. */
+ clonePartyCraft(kind:'sup'|'kayak'):T.Object3D|undefined {
+  return this.asset(kind==='sup'?'sup_board':'kayak');
+ }
+ clonePartyPaddle(kind:'sup'|'kayak'):T.Object3D|undefined {
+  return this.asset(kind==='sup'?'sup_paddle':'kayak_paddle');
  }
  get ownsMotion(){return this.mode.kind!=='walk';}
  get locked(){return ['carried','rescue','exercise'].includes(this.mode.kind);}
@@ -109,7 +141,7 @@ export class V12Runtime {
   for(const p of this.d.data.sports?.portals??[])out[p.id]=p.exteriorTrigger;return out;
  }
  private equipment():EquipmentSpec[]{return [...this.d.data.sports?.equipment??[],...this.d.data.fitness?.scenes.flatMap(s=>s.equipment)??[]];}
- private move(p:P3){if(!this.safe(p))return false;this.d.physics.carry(new T.Vector3(...p));this.changed();return true;}
+ private move(p:P3){if(!this.safe(p))return false;this.d.physics.carry(new T.Vector3(...p));this.relocated();return true;}
  actions(foot:T.Vector3):V12Action[]{
   const out:V12Action[]=[],at=foot.toArray() as P3,add=(id:string,label:string,p:P3,run:()=>void,reach=3)=>{if(distance(at,p)<reach)out.push({id:`v12:${id}`,label,point:new T.Vector3(...p),run});};
   if(this.bus?.onBoard||this.swim.phase==='rescue')return out;
@@ -119,14 +151,14 @@ export class V12Runtime {
    const edges=[...w.exitPoints,...(exit?[exit]:[])].filter(p=>validLanding(p,w.polygon)).map(p=>nearestOnPolygon([p[0],p[2]],w.polygon)).sort((a,b)=>Math.hypot(a[0]-at[0],a[1]-at[2])-Math.hypot(b[0]-at[0],b[1]-at[2]));
    const edge=edges[0];if(edge)add('exit-water','上岸 E',[edge[0],foot.y,edge[1]],()=>{const q=this.swim.exit();if(q)this.move(q);else this.d.say('上岸位置暫時受阻，請稍候或使用選單回到起點。');},SHORE_REACH);}
   else if(this.craft.route){const p=this.craft.route.returnPoint;add('return-craft','歸還船具',[p[0],foot.y,p[2]],()=>{if(!this.safe(p))return;const q=this.craft.returnToShore();if(q){this.craftGroup.clear();this.paddleGroup.clear();this.move(q);}},15);return out;}
-  else if(this.fitness.portal){const s=this.d.data.fitness?.scenes.find(s=>s.id===this.fitness.portal!.interiorSceneId);if(s)add('exit-fitness','離開體適能中心',s.exitPoint,()=>{const p=this.fitness.exit();if(p)this.move(p);else this.d.say('出口暫時受阻，可從選單回到起點。');});for(const e of this.equipment())add(e.id,e.kind==='treadmill'?'使用跑步機':'使用健身車',e.approach,()=>{if(this.fitness.use(e,at))this.changed();});return out;}
+  else if(this.fitness.portal){const s=this.d.data.fitness?.scenes.find(s=>s.id===this.fitness.portal!.interiorSceneId);if(s)add('exit-fitness','離開體適能中心',s.exitPoint,()=>{const p=this.fitness.exit();if(p)this.move(p);else this.d.say('出口暫時受阻，可從選單回到起點。');});for(const e of this.equipment())add(e.id,e.kind==='treadmill'?'使用跑步機':'使用健身車',e.approach,()=>{if(this.fitness.use(e,at))this.relocated();});return out;}
   else {
-   for(const w of this.d.data.sea?.waterBodies??[])for(const p of w.entryPoints)add(w.id,`${w.kind==='pool'?'泳池':'海域'}下水`,p,()=>{const allowed=this.decision(w,'swim');if(!allowed.allowed){this.d.say('目前不開放游泳：'+waterReasons(allowed));return;}if(this.swim.enter(w,at,allowed))this.changed();else this.d.say('目前沒有安全的下水／返回位置。');});
+   for(const w of this.d.data.sea?.waterBodies??[])for(const p of w.entryPoints)add(w.id,`${w.kind==='pool'?'泳池':'海域'}下水`,p,()=>{const allowed=this.decision(w,'swim');if(!allowed.allowed){this.d.say('目前不開放游泳：'+waterReasons(allowed));return;}if(this.swim.enter(w,at,allowed))this.relocated();else this.d.say('目前沒有安全的下水／返回位置。');});
    const center=this.d.data.sea?.center;
    if(center)for(const craft of ['sup','kayak'])add(`rent-${craft}`,`租借 ${craft==='sup'?'SUP':'獨木舟'}`,center.rentalDesk??center.position,()=>{if(!evaluateSea(craft as SeaActivity,this.policy.conditions).allowed){this.d.say('目前海況不開放租借。');return;}this.rentals.add(craft);this.d.say('已借好船具，請到沙灘的下水點。');});
-   for(const r of this.d.data.sea?.routes??[])if(this.rentals.has(r.craft)||!center)add(r.id,`${r.craft==='sup'?'SUP':'獨木舟'}下水`,r.launchPoint,()=>{const w=this.d.data.sea!.waterBodies.find(w=>w.id===r.waterId)!;if(this.craft.rent(r,w,at,this.decision(w,r.craft))){this.changed();this.craftGroup.clear();this.paddleGroup.clear();const model=this.asset(r.craft==='sup'?'sup_board':'kayak'),paddle=this.asset(r.craft==='sup'?'sup_paddle':'kayak_paddle');if(model)this.craftGroup.add(model);if(paddle)this.paddleGroup.add(paddle);}});
+   for(const r of this.d.data.sea?.routes??[])if(this.rentals.has(r.craft)||!center)add(r.id,`${r.craft==='sup'?'SUP':'獨木舟'}下水`,r.launchPoint,()=>{const w=this.d.data.sea!.waterBodies.find(w=>w.id===r.waterId)!;if(this.craft.rent(r,w,at,this.decision(w,r.craft))){this.relocated();this.craftGroup.clear();this.paddleGroup.clear();const model=this.asset(r.craft==='sup'?'sup_board':'kayak'),paddle=this.asset(r.craft==='sup'?'sup_paddle':'kayak_paddle');if(model)this.craftGroup.add(model);if(paddle)this.paddleGroup.add(paddle);}});
    if(this.bus)for(const stop of this.d.data.bus?.stops??[]){const p=this.supported(stop.boardingPoint);if(!p)continue;const b=this.bus,here=b.stop?.id===stop.id;
-    if(here&&b.phase==='boardable')add(`bus-board-${stop.id}`,`上車（${busLineName(b.route!.id)}）E`,p,()=>{if(b.board())this.changed();},BUS_REACH);
+    if(here&&b.phase==='boardable')add(`bus-board-${stop.id}`,`上車（${busLineName(b.route!.id)}）E`,p,()=>{if(b.board())this.relocated();},BUS_REACH);
     else if(!(here&&b.phase==='arriving'))add(`bus-call-${stop.id}`,`叫公車 E`,p,()=>{if(b.call(stop.id))this.d.say('已叫車，公車約 3 秒後進站。');},BUS_REACH);}
    for(const p of this.d.data.sports?.portals??[])if(this.d.data.fitness?.scenes.some(s=>s.id===p.interiorSceneId))add(p.id,'進入體適能中心（示意）',p.exteriorTrigger,()=>{const q=this.fitness.enter(p,at);if(q)this.move(q);else this.d.say('室內尚未有安全落點。');});
   }
@@ -137,7 +169,7 @@ export class V12Runtime {
  private busAlight=(stop:{alightingPoints:P3[];boardingPoint:P3}):P3|undefined=>[...stop.alightingPoints,stop.boardingPoint].map(p=>this.supported(p)).find((p):p is P3=>!!p&&this.safe(p)&&!this.insideBus(p));
  private insideBus(p:P3){const b=this.bus;if(!b?.route)return false;const v=b.route.vehicle,x=p[0]-b.position.x,z=p[2]-b.position.z,c=Math.cos(b.yaw),s=Math.sin(b.yaw);return Math.abs(c*x-s*z)<=v.widthM/2+.4&&Math.abs(s*x+c*z)<=v.lengthM/2+.4;}
  private busChoose(name:string){const b=this.bus;if(!b||b.phase!=='onboard')return;
-  if(name==='__exit'){const p=b.alightHere(this.busAlight);if(p){this.d.physics.carry(new T.Vector3(...p));this.changed();}return;}
+  if(name==='__exit'){const p=b.alightHere(this.busAlight);if(p){this.d.physics.carry(new T.Vector3(...p));this.relocated();}return;}
   if(b.choose(name))this.changed();
  }
  private stopEquipment(){const p=this.fitness.stop();if(p)return this.move(p);this.d.say('器材出口暫時受阻；按 Esc 開啟選單，可回到起點。');return false;}
@@ -153,10 +185,10 @@ export class V12Runtime {
   if(this.sailing?.group.visible){const vp=this.d.data.sea?.viewingPoint,near=!vp||Math.hypot(foot.x-vp[0],foot.z-vp[2])<120;for(const g of this.sailing.group.children){const l=g.getObjectByName('team-label');if(l)l.visible=near;}}}
   if(this.surfActive){if(!evaluateSea('surf-class',this.policy.conditions).allowed)this.endSurf();else{this.surfTime+=dt;for(const child of this.surfGroup.children){if(child.userData.v12Owned&&child instanceof T.Mesh){const p=child.geometry.attributes.position;for(let i=0;i<p.count;i++)p.setY(i,Math.sin(p.getZ(i)*1.8-this.surfTime*2)*.18);p.needsUpdate=true;child.geometry.computeVertexNormals();}else{child.rotation.z=Math.sin(this.surfTime*2)*.08;child.position.y=Math.sin(-this.surfTime*2)*.18;}}}}
   const input=paused?new T.Vector3():direction;let out:T.Vector3|undefined;
-  if(this.craft.route){const route=this.craft.route,water=this.craft.water!;if(this.craft.update(paused?0:playerDt,input,this.decision(water,route.craft))==='recall'){this.swim.adoptForRescue(water,this.craft.position.toArray());this.craft.clear();this.craftGroup.clear();this.paddleGroup.clear();this.changed();}}
-  if(this.swim.water){const exit=this.swim.update(paused?0:this.swim.phase==='rescue'?dt:playerDt,input,this.decision(this.swim.water,'swim'),!!this.timer.course);out=exit?new T.Vector3(...exit):this.swim.foot;if(exit){this.d.physics.carry(new T.Vector3(...exit));this.d.modeChanged();}}
+  if(this.craft.route){const route=this.craft.route,water=this.craft.water!;if(this.craft.update(paused?0:playerDt,input,this.decision(water,route.craft))==='recall'){this.swim.adoptForRescue(water,this.craft.position.toArray());this.craft.clear();this.craftGroup.clear();this.paddleGroup.clear();this.relocated();}}
+  if(this.swim.water){const exit=this.swim.update(paused?0:this.swim.phase==='rescue'?dt:playerDt,input,this.decision(this.swim.water,'swim'),!!this.timer.course);out=exit?new T.Vector3(...exit):this.swim.foot;if(exit){this.d.physics.carry(new T.Vector3(...exit));this.d.markDiscontinuity?.();this.d.modeChanged();}}
   else if(this.craft.route){out=this.craft.position.clone().add(new T.Vector3(0,.8,0));this.craftGroup.position.copy(this.craft.position);this.craftGroup.rotation.y=this.craft.heading+Math.PI;}
-  if(riding){out=new T.Vector3(...riding.foot);if(riding.exit){this.d.physics.carry(out);this.d.modeChanged();}}
+  if(riding){out=new T.Vector3(...riding.foot);if(riding.exit){this.d.physics.carry(out);this.d.markDiscontinuity?.();this.d.modeChanged();}}
   if(this.fitness.equipment)out=new T.Vector3(...this.fitness.equipment.position);
   this.d.avatar.externalPose=undefined;
   const frame=this.swim.frame??this.craft.frame;if(frame)this.d.avatar.externalPose={position:frame.renderRootWorld,heading:frame.heading,clip:frame.clip};

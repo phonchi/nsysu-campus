@@ -2,6 +2,8 @@
  * counters, who the player talked to, mini-game results and the player's look. Story progress stays in
  * `nsysu-story-v3`; this store never writes story flags. */
 import { readSave, removeSave, writeSave } from './save-guard';
+import { cleanNickname } from './nickname';
+export { cleanNickname } from './nickname';
 
 export type Body = 'm' | 'f';
 export interface PlayerLook { body: Body; palette: number; nickname: string }
@@ -20,11 +22,6 @@ export interface CampusProgress {
 export const KEY = 'nsysu-campus-v4';
 const strings = (v: unknown) => Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string'))] : [];
 const num = (v: unknown, d = 0) => typeof v === 'number' && Number.isFinite(v) ? v : d;
-
-/** Nicknames: 1–8 characters, no markup or braces (they are substituted into dialogue). */
-export function cleanNickname(v: unknown) {
-  return typeof v === 'string' ? [...v.replace(/[<>{}&"'`\\]/g, '').trim()].slice(0, 8).join('') : '';
-}
 
 /** Accept only well-formed fields from storage; anything else falls back to a fresh value. */
 export function normalizeCampus(raw: unknown): CampusProgress {

@@ -4,24 +4,9 @@ import * as T from 'three';
 import { ChairPose, type Seat } from '../world/seats';
 import { RideRig, soleSide, type RideDiagnostics } from './ride-rig';
 
-export type AvatarState = 'idle' | 'walk' | 'run' | 'jump' | 'fall' | 'land' | 'wave' | 'bow' | 'thumbsUp' | 'clap' | 'talk' | 'ride' | 'sit' | 'swim' | 'tread' | 'paddleStand' | 'paddleSit';
+import { resolveAvatarClips, ONE_SHOT, type AvatarState } from './avatar-clips';
+export type { AvatarState } from './avatar-clips';
 
-/** Clip names tried per state, first match wins (our Blender rigs and the CC0 packs differ). */
-const CLIPS: Record<AvatarState, string[]> = {
-  idle: ['Idle', 'Idle_Neutral', 'Idle_Loop'],
-  walk: ['Walk', 'Walk_Loop', 'Walking'],
-  run: ['Run', 'Run_Loop', 'Running', 'Sprint'],
-  jump: ['Jump', 'Jump_Start', 'Jump_Idle'],
-  fall: ['Fall', 'Jump_Idle', 'Jump_Loop', 'Jump'],
-  land: ['Land', 'Jump_Land'],
-  wave: ['Wave', 'Wave_Loop'],
-  bow: ['Bow'], thumbsUp: ['ThumbsUp'], clap: ['Clap'],
-  talk: ['Talk', 'Talking', 'Idle'],
-  ride: ['Ride'],
-  sit: ['Sit','Sit_Idle','Sitting'],
-  swim:['Swim'],tread:['Tread'],paddleStand:['PaddleStand'],paddleSit:['PaddleSit'],
-};
-const ONE_SHOT: AvatarState[] = ['jump', 'land', 'wave', 'bow', 'thumbsUp', 'clap'];
 const damp = (k: number, dt: number) => 1 - Math.exp(-k * dt);
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -102,9 +87,7 @@ export class Avatar {
     });
     if (clips.length) {
       this.mixer = new T.AnimationMixer(model);
-      for (const [state, names] of Object.entries(CLIPS) as [AvatarState, string[]][]) {
-        const clip = names.map(n => clips.find(c => c.name === n)).find(Boolean);
-        if (!clip) continue;
+      for (const [state, clip] of resolveAvatarClips(clips)) {
         const action = this.mixer.clipAction(clip);
         if (ONE_SHOT.includes(state)) { action.setLoop(T.LoopOnce, 1); action.clampWhenFinished = true; }
         this.actions.set(state, action);

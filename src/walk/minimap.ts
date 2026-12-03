@@ -18,8 +18,8 @@ export function collectMapLabels(buildings: readonly MapBuilding[], places: read
     minScale: m.id === selected ? 0 : m.poi?.kind === 'shop' ? 1.35 : (m.poi?.kind === 'dining' || m.poi?.kind === 'dorm') ? .48 : .8 }))];
 }
 
-export type MapMarkerKind = 'quest' | 'bike' | 'stamp' | 'bus' | 'restroom' | 'place' | 'building';
-export interface MapMarker { id: string; kind: MapMarkerKind; x: number; y: number; z: number; label: string; buildingId?: string; poi?: HamasenMapPlace }
+export type MapMarkerKind = 'quest' | 'bike' | 'stamp' | 'bus' | 'restroom' | 'place' | 'building' | 'mate';
+export interface MapMarker { id: string; kind: MapMarkerKind; x: number; y: number; z: number; label: string; buildingId?: string; floorId?: string; color?: string; poi?: HamasenMapPlace }
 export const hamasenMapMarkers = (places: readonly HamasenMapPlace[]): MapMarker[] => places.map(place => {
   const [x, z] = place.poi.position;
   return { id: place.id, kind: 'place', label: place.name, x, y: place.poi.approach[1], z, poi: place };
@@ -28,7 +28,19 @@ export const markerVisible = (marker: MapMarker, scale: number) => marker.poi?.k
 export interface MapFrame { x0: number; z0: number; scale: number; width: number; height: number }
 /** Full base-sheet fallback; the overview derives its initial extent from loaded content. */
 export const CAMPUS_VIEW = { x0: -900, z0: -1100, x1: 1008, z1: 752 };
-export const MARKER_STYLE: Record<MapMarkerKind, { color: string; glyph: string }> = { quest: { color: '#e9b949', glyph: '任' }, bike: { color: '#2c7f91', glyph: '車' }, stamp: { color: '#c75f4a', glyph: '章' }, bus: { color: '#4d9a44', glyph: '公' }, restroom: { color: '#2a2c4a', glyph: '廁' }, place: { color: '#2c7f91', glyph: '地' }, building: { color: '#c75f4a', glyph: '樓' } };
+export const MARKER_STYLE: Record<MapMarkerKind, { color: string; glyph: string }> = { quest: { color: '#e9b949', glyph: '任' }, bike: { color: '#2c7f91', glyph: '車' }, stamp: { color: '#c75f4a', glyph: '章' }, bus: { color: '#4d9a44', glyph: '公' }, restroom: { color: '#2a2c4a', glyph: '廁' }, place: { color: '#2c7f91', glyph: '地' }, building: { color: '#c75f4a', glyph: '樓' }, mate: { color: '#8547a5', glyph: '伴' } };
+
+/** The same fixed-size player dot on the campus map and on a rotated floor plan. */
+export function drawMateMarker(ctx: CanvasRenderingContext2D, marker: MapMarker, x: number, y: number, radius = 8) {
+  ctx.save();
+  ctx.fillStyle = marker.color ?? MARKER_STYLE.mate.color;
+  ctx.strokeStyle = '#fffdf8'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = `700 ${radius + 2}px "Noto Sans TC",sans-serif`; ctx.fillStyle = '#fff';
+  ctx.fillText(Array.from(marker.label)[0] ?? MARKER_STYLE.mate.glyph, x, y);
+  ctx.restore();
+}
 
 /** Fits the campus into a width × height canvas, centred, north up. */
 export function fitCampusFrame(width: number, height: number, view = CAMPUS_VIEW): MapFrame {
@@ -42,7 +54,7 @@ export const frameY = (f: MapFrame, z: number) => (z - f.z0) * f.scale;
 export function pickMarker(markers: readonly MapMarker[], frame: MapFrame, px: number, py: number, reach = 24) {
   let best: MapMarker | undefined, bestD = reach;
   for (const m of markers) {
-    if (!markerVisible(m, frame.scale)) continue;
+    if (m.kind === 'mate' || !markerVisible(m, frame.scale)) continue;
     const d = Math.hypot(frameX(frame, m.x) - px, frameY(frame, m.z) - py);
     if (d <= bestD) { best = m; bestD = d; }
   }
@@ -157,6 +169,7 @@ export class CampusMinimap {
     const labels = collectMapLabels(this.buildings, places, markers, this.graphLabels, selected);
     for (const m of markers) {
       const x = frameX(frame, m.x), y = frameY(frame, m.z), r = mapMarkerRadius(frame.scale, m.id === selected);
+      if (m.kind === 'mate') { drawMateMarker(ctx, m, x, y, r); continue; }
       const style = m.poi ? hamasenMarkerStyle(m.poi.category) : MARKER_STYLE[m.kind];
       ctx.fillStyle = style.color; ctx.strokeStyle = '#2a2c4a'; ctx.lineWidth = m.id === selected ? 3 : 1.5;
       ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -188,7 +201,7 @@ export class CampusMinimap {
     return true;
   }
 
-  draw(ctx: CanvasRenderingContext2D, foot: Vector3, yaw: number, goal?: Vector3, W = 280, H = 220, buses: readonly MapMarker[] = []) {
+  draw(ctx: CanvasRenderingContext2D, foot: Vector3, yaw: number, goal?: Vector3, W = 280, H = 220, markers: readonly MapMarker[] = []) {
     if (!this.sheet) return false;
     const zoom = 1.4, [x0, z0] = this.bounds;
     ctx.save();
@@ -198,10 +211,11 @@ export class CampusMinimap {
     ctx.restore();
     ctx.save();
     ctx.font = '700 10px "Noto Sans TC",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    for (const marker of [...this.destinationMarkers, ...buses]) {
+    for (const marker of [...this.destinationMarkers, ...markers]) {
       if (!markerVisible(marker, zoom)) continue;
       const x = W / 2 + (marker.x - foot.x) * zoom, y = H / 2 + (marker.z - foot.z) * zoom;
       if (x < 8 || x > W - 8 || y < 8 || y > H - 8) continue;
+      if (marker.kind === 'mate') { drawMateMarker(ctx, marker, x, y); continue; }
       const { color, glyph } = marker.poi ? hamasenMarkerStyle(marker.poi.category) : MARKER_STYLE[marker.kind];
       ctx.fillStyle = color; ctx.strokeStyle = '#fffdf8'; ctx.lineWidth = 1.2;
       ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();

@@ -1,0 +1,77 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import type { BusData } from '../src/walk/bus-types';
+import { BusService, BUS_RIDE_SECONDS } from '../src/walk/bus-call';
+import { inside } from '../src/walk/v12-geometry';
+import type { CampusStructure } from '../src/walk-types';
+import { M3_STAGES } from '../tools/mp_m3_scenario';
+
+const data = <T>(file: string): T =>
+  JSON.parse(readFileSync(new URL('../public/data/' + file, import.meta.url), 'utf8'));
+function pose(name: string) {
+  const stage = M3_STAGES.find(s => s.name === name);
+  if (!stage || !('pose' in stage)) throw new Error(name);
+  return stage.pose;
+}
+function transit(name: string) {
+  const stage = M3_STAGES.find(s => s.name === name);
+  if (!stage || !('carrier' in stage)) throw new Error(name);
+  return stage;
+}
+
+describe('M3 bot trajectory against campus data', () => {
+  it('uses the true sea surface and places the visible rig on its SUP or kayak', () => {
+    const sea = data<{
+      waterBodies: {id: string; surfaceY: number; polygon: [number,number][]}[];
+      waterRoutes: {id: string; waypoints: [number,number][]}[];
+    }>('sea.json');
+    const seaSwim = sea.waterBodies.find(w => w.id === 'sea-swim')!;
+    const [x,y,z] = pose('swim sea-swim').p;
+    expect(inside([x,z], seaSwim.polygon)).toBe(true);
+    expect(y).toBe(seaSwim.surfaceY);
+    for (const [name, id, height] of [['SUP sup-loop','sup-loop',.13],['kayak kayak-loop','kayak-loop',.22]] as const) {
+      const [x,y,z] = pose(name).p;
+      expect([x,z]).toEqual(sea.waterRoutes.find(r => r.id === id)!.waypoints[0]);
+      expect(y).toBeCloseTo(seaSwim.surfaceY + height);
+    }
+  });
+
+  it('replays an authored trip that stays onboard at a blocked exit and safely alights at the destination', () => {
+    const d = data<BusData>('bus-routes.json');
+    const bus = new BusService(d.routes, d.stops);
+    const origin = d.stops.find(s => s.id === 'gate-in')!;
+    const ride = transit('ride campus-bus'), blocked = transit('alight blocked');
+    const target = d.stops.find(s => s.id === ride.destination)!;
+    expect(pose('board at gate-in').p).toEqual(origin.boardingPoint);
+    expect(bus.qaPark(origin.id)).toBe(true);
+    expect(bus.board()).toBe(true);
+    expect(bus.choose(target.name)).toBe(true);
+    expect(bus.trip?.stopId).toBe(ride.destination);
+    for (let i = 0; i < BUS_RIDE_SECONDS * 4; i++) bus.update(.25, origin.boardingPoint, () => undefined);
+    expect(bus.onBoard).toBe(true);
+    expect(bus.stop?.id).toBe(blocked.destination);
+    expect(blocked.epoch).toBe(ride.epoch);
+    expect(bus.alightHere(stop => stop.alightingPoints[0])).toEqual(pose('alight admin-up').p);
+    expect(bus.onBoard).toBe(false);
+  });
+
+  it('uses the SC lift stops in world metres and the separate fitness room spawn', () => {
+    const structure = data<CampusStructure>('walkthrough/campus-structure.json');
+    const sc = structure.placements.SC;
+    const lift = structure.lifts.SC.find(l => l.id === 'SC-lift-1')!;
+    expect(transit('ride SC-lift-1').destination).toBe('SC-2F');
+    for (const name of ['approach SC-lift-1', 'leave lift on SC-2F']) {
+      const sample = pose(name);
+      const stop = lift.stops.find(s => s.floorId === sample.floor)!;
+      const [lx,lz] = stop.approach!;
+      expect(sample.building).toBe('SC');
+      expect(sample.p[0]).toBeCloseTo(sc.x + sc.scale * (lx * Math.cos(sc.rotation) + lz * Math.sin(sc.rotation)), 4);
+      expect(sample.p[2]).toBeCloseTo(sc.z + sc.scale * (-lx * Math.sin(sc.rotation) + lz * Math.cos(sc.rotation)), 4);
+      expect(sample.p[1]).toBeCloseTo((stop.storey - 1) * 3.7 + .08);
+    }
+    const sports = data<{portals: { id: string; exteriorTrigger: number[]; interiorSceneId: string; interiorSpawn: number[] }[]}>('sports.json');
+    const portal = sports.portals.find(p => p.id === 'fitness-portal-gym')!;
+    expect(pose('walk to fitness-portal-gym').p).toEqual(portal.exteriorTrigger);
+    expect(pose('enter fitness-center-1')).toMatchObject({space: portal.interiorSceneId, p: portal.interiorSpawn});
+  });
+});

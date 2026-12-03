@@ -1,5 +1,6 @@
 import * as T from 'three';
 import type { WalkWorld, WorldFloor } from '../walk-world';
+import { drawMateMarker, type MapMarker } from './minimap';
 
 export const safe = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
@@ -41,7 +42,7 @@ export function hudTemplate(asset: (p: string) => string, base: string) {
 }
 
 /** Floor-plan minimap of the storey the player stands on (or the one inspected from above). */
-export function drawFloorMinimap(ctx: CanvasRenderingContext2D, world: WalkWorld, floorRecord: WorldFloor, foot: T.Vector3, yaw: number, route: T.Vector3[], inverse: T.Matrix4, goal?: T.Vector3) {
+export function drawFloorMinimap(ctx: CanvasRenderingContext2D, world: WalkWorld, floorRecord: WorldFloor, foot: T.Vector3, yaw: number, route: T.Vector3[], inverse: T.Matrix4, goal?: T.Vector3, markers: readonly MapMarker[] = []) {
   const floor = floorRecord.data, b = floor.bounds, w = b[2] - b[0], d = b[3] - b[1];
   const scale = Math.min(254 / Math.max(w, 1), 185 / Math.max(d, 1)), cx = (b[0] + b[2]) / 2, cz = (b[1] + b[3]) / 2;
   const path = (pts: [number, number][]) => { ctx.beginPath(); pts.forEach(([x, z], i) => i ? ctx.lineTo(x, z) : ctx.moveTo(x, z)); ctx.closePath(); };
@@ -56,8 +57,17 @@ export function drawFloorMinimap(ctx: CanvasRenderingContext2D, world: WalkWorld
     route.forEach((p, i) => { const l = p.clone().applyMatrix4(inverse); i ? ctx.lineTo(l.x, l.z) : ctx.moveTo(l.x, l.z); });
     ctx.stroke();
   }
+  ctx.restore();
+  for (const marker of markers) {
+    if (marker.kind !== 'mate' || marker.buildingId !== floorRecord.buildingId || marker.floorId !== floor.id) continue;
+    const point = new T.Vector3(marker.x, marker.y, marker.z).applyMatrix4(inverse);
+    const x = 140 + (point.x - cx) * scale, y = 108 + (point.z - cz) * scale;
+    if (x < 8 || x > 272 || y < 8 || y > 195) continue;
+    drawMateMarker(ctx, marker, x, y);
+  }
   const local = foot.clone().applyMatrix4(inverse), e = world.frames.get(floorRecord.buildingId)!.elements, rotation = Math.atan2(e[8], e[0]);
-  ctx.translate(local.x, local.z); ctx.rotate(-(yaw - rotation));
+  ctx.save(); ctx.translate(140 + (local.x - cx) * scale, 108 + (local.z - cz) * scale);
+  ctx.scale(scale, scale); ctx.rotate(-(yaw - rotation));
   ctx.fillStyle = '#eecc7d'; ctx.beginPath(); ctx.moveTo(0, -1.4); ctx.lineTo(-.8, 1); ctx.lineTo(.8, 1); ctx.closePath(); ctx.fill();
   ctx.restore();
   // The goal pin stays on the map even when the goal is off this floor plan: it then sits on the edge, pointing the way.
