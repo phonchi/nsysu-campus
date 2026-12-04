@@ -208,7 +208,9 @@ async def run(report):
             r = await rows(page); step('chair-rows', rows=r, water=await page.evaluate('campusWalk.water'))
             q = next((x for x in r if '問答' in x['label']), None)
             if q:
-                await page.locator(f'[data-interaction="{q["id"]}"]').click(); await page.wait_for_timeout(2000)
+                await page.locator(f'[data-interaction="{q["id"]}"]').click()
+                try: await page.wait_for_function('document.querySelector("[data-interaction*=\'-answer-\']")', timeout=20000)
+                except Exception: report['errors'].append('quiz answers did not appear within 20 s')
             step('quiz', rows=await rows(page), hud=await page.evaluate('campusWalk.qaWaterHud'))
             await shot(page, '08-wave-quiz.png', report)
         keys_after = await page.evaluate('Object.keys(localStorage)')

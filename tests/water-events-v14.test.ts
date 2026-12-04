@@ -280,3 +280,22 @@ it('用正式活動資料重播十一個分項，繞標、回收及泳區拖帶�
     expect(record).toHaveBeenCalledWith(expect.objectContaining({id:'water:'+e.id,kind:'event'}));
   }
 });
+
+describe('結束活動需確認；玩家自開的活動可立即重來',()=>{
+  it('第一次按「結束本次活動」只提示，4 秒內再按才取消；逾時需重新確認',()=>{
+    const s=setup([event([simple],{cooldownS:600})]);
+    start(s);
+    s.act('-leave');expect(s.engine.view.title).toBe('測試');
+    expect(s.engine.actions(s.frame).find(a=>a.id.endsWith('-leave'))?.label).toBe('再按一次確認結束');
+    s.tick(5);s.act('-leave');expect(s.engine.view.title).toBe('測試');
+    s.tick(1);s.act('-leave');expect(s.engine.view.title).toBe('');
+    expect(s.say).toHaveBeenCalledWith('離開');
+  });
+
+  it('POI 活動取消或完成後可立即再開始；隨機活動仍有 600 秒冷卻',()=>{
+    const s=setup([event([simple],{cooldownS:600})]);
+    start(s);s.act('-leave');s.act('-leave');
+    start(s);s.tick(1,[-499,-58]);expect(s.progress.done).toEqual(['we-test']);
+    s.frame.p=[...origin];start(s);expect(s.engine.view.title).toBe('測試');
+  });
+});

@@ -9,6 +9,8 @@ import type { WaterEventProgress } from './water-event-save';
 import { inside } from './v12-geometry';
 import { evaluateSea, rng } from './water-policy';
 
+/** Seconds the first press of 結束本次活動 stays armed. */
+const LEAVE_CONFIRM_S=4;
 export interface WaterEventFrame {
   p:Point2; heading:number; speed:number; actor:WaterActor|'shore'|'other';
   conditions:SeaConditions; busy:boolean; paused?:boolean;
@@ -82,6 +84,7 @@ export class WaterEvents {
   private rollIn:number;
   private randomAfter=0;
   private cooldowns=new Map<string,number>();
+  private leaveArmedUntil=0;
   private nextOffer=new Map<string,number>();
   private offer?:{event:WaterEventSpec; expires:number};
   private readonly poi;
@@ -161,7 +164,10 @@ export class WaterEvents {
     if(feedback)this.hooks.say(feedback);
   }
   private cooldown(e:WaterEventSpec){
-    const gap=e.trigger.kind==='random'?Math.max(this.data.scheduler.eventCooldownS,e.cooldownS):e.cooldownS;
+    // Spec: the per-event cooldown paces the random scheduler. A POI activity the player starts
+    // (races, sunset, cleanup…) can be retried at once, so a time trial can be run again.
+    if(e.trigger.kind!=='random')return;
+    const gap=Math.max(this.data.scheduler.eventCooldownS,e.cooldownS);
     this.cooldowns.set(e.id,this.clock+gap);
     if(e.trigger.kind==='random')this.randomAfter=this.clock+this.data.scheduler.globalCooldownS;
   }
@@ -184,6 +190,7 @@ export class WaterEvents {
     this.stop([feedback,e.lines.done+score].filter(Boolean).join('\n'));
   }
   private stop(text:string){
+    this.leaveArmedUntil=0;
     if(this.run)this.cooldown(this.run.event);
     this.run=undefined;
     this.hooks.say(text);
@@ -251,7 +258,12 @@ export class WaterEvents {
         run.stepTime=0;
       });
     }
-    add('leave','結束本次活動',f.p,()=>this.cancel('leave'));
+    // E often lands here mid-activity (no other action in reach): the first press only arms it.
+    const armed=this.clock<this.leaveArmedUntil;
+    add('leave',armed?'再按一次確認結束':'結束本次活動',f.p,()=>{
+      if(this.clock<this.leaveArmedUntil){this.leaveArmedUntil=0;this.cancel('leave');return;}
+      this.leaveArmedUntil=this.clock+LEAVE_CONFIRM_S;this.hooks.say('再按一次才會結束本次活動。');
+    });
     return actions;
   }
 
