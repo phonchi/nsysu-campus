@@ -7,6 +7,7 @@ import { inPolygon, type Terrain } from './terrain';
 import { NIGHT_MATERIALS, nightGlow } from '../walk-materials';
 import type { TunnelProfile } from './tunnel-surface';
 import { isHamasenModelFootprint } from './landmarks';
+import { SOUTH_SEAL_RAILS } from './ferry-front';
 import { corridorOf, dashes, greenStripWidth, groundFields, hasMarking, kerbOffset, laneBands, lateral, offsetLine, streetMileage, offsetLineBy, paintsGeometry, parkingStalls,
   roadSections, scooterPose, sectionAt, sideKey, CENTRE_LINE_GAP, CENTRE_LINE_WIDTH, EDGE_LINE_WIDTH, MIN_CENTRE_LINE_TRAVEL, MIN_DASHED_CENTRE_TRAVEL,
   RAIL_SEAT_TINT, STALL_DEPTH, STALL_WIDTH, TRACKBED_TINT, TRACKBED_WIDTH, trackbedOf } from './hamasen-corridor';
@@ -1568,11 +1569,15 @@ export function hamasenStreetGround(context:HamasenContext, roads:readonly Conte
         }
       }
     }
-    // South ferry promenade safety railing (visual companion to the PLAY_BOUNDS[3] south guardrail).
-    const southY=Math.max(terrain.seaLevel+.14,terrain.heightAt(368,743.4));
-    addBox3D(369.5,southY+.96,743.4,41,.06,.06,0,'#556062');
-    addBox3D(369.5,southY+.52,743.4,41,.04,.04,0,'#6c7678');
-    for(let px=350;px<=390;px+=6)addBox3D(px,southY+.50,743.4,.06,.96,.06,0,'#556062');
+    // Visible railing wherever the southern seal (walk-world SOUTH_SEAL) faces open ground.
+    for(const [[x0,z0],[x1,z1]] of SOUTH_SEAL_RAILS){
+      const len=Math.hypot(x1-x0,z1-z0),yaw=-Math.atan2(z1-z0,x1-x0),mx=(x0+x1)/2,mz=(z0+z1)/2;
+      const ry=Math.max(terrain.seaLevel+.14,terrain.heightAt(mx,mz));
+      addBox3D(mx,ry+.96,mz,len,.06,.06,yaw,'#556062');
+      addBox3D(mx,ry+.52,mz,len,.04,.04,yaw,'#6c7678');
+      const posts=Math.max(1,Math.round(len/6));
+      for(let k=0;k<=posts;k++){const px=x0+(x1-x0)*k/posts,pz=z0+(z1-z0)*k/posts;addBox3D(px,Math.max(terrain.seaLevel+.14,terrain.heightAt(px,pz))+.50,pz,.06,.96,.06,yaw,'#556062');}
+    }
     const geometry=geometryFromTriangles(sides);
     if(geometry.attributes.position.count)built.push(batchGeometry(geometry,new T.Matrix4(),new T.Color('#928f86')));
     geometry.dispose();

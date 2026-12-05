@@ -7,6 +7,7 @@ import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { WalkBuilding,WalkFloor,WalkRoom,Point2,WalkDestination,CampusStructure,ContextBuilding,StairCore,LiftSpec } from './walk-types';
 import { GROUND_Y, PLAY_BOUNDS, inPolygon, type Terrain } from './world/terrain';
+import { FERRY_FRONT_GROUND, SOUTH_SEAL } from './world/ferry-front';
 import { projectRoadGeometry, subtractSurfacePolygon, surfaceCutters, type SurfaceVertex } from './world/road-surface';
 import { planScienceInterior, addScienceInterior } from './world/science-interiors';
 import { isHamasenModelFootprint } from './world/landmarks';
@@ -383,6 +384,17 @@ export function buildWalkWorld(data:WalkBuilding[],structure:CampusStructure,ter
   const outsidePlay=(x:number,z:number)=>(x>952||z>700)&&(!district||!inPolygon([x,z],district))&&!ferryShore(x,z);
   const solid=new T.Mesh(terrain.mesh(PLAY_BOUNDS,(x,z)=>pad(x,z)||outsidePlay(x,z)),mat('#8b9d79'));
   solid.name='DEM terrain collision';out.collision.add(solid);
+  // 濱海一路 in front of the ferry hall runs south of PLAY_BOUNDS: its dry ground is solid too, sealed below by SOUTH_SEAL.
+  const frontGround=new T.Mesh(terrain.mesh(FERRY_FRONT_GROUND,(x,z)=>z<=PLAY_BOUNDS[3]||pad(x,z)||!!harbor&&inPolygon([x,z],harbor)),mat('#8b9d79'));
+  frontGround.name='DEM terrain collision · ferry front';out.collision.add(frontGround);
+  // The DTM's last row is z 752; the surveyed quay under 濱海一路 continues south of it (hamasen-art ferryLand,
+  // roads drape on the clamped edge height). Carry that edge height south as flat collision ground.
+  const quayZ=terrain.meta.origin[1]+(terrain.meta.rows-1)*terrain.meta.cell,[fx0,,fx1,fz1]=FERRY_FRONT_GROUND;
+  if(fz1>quayZ){
+   const quay=new T.PlaneGeometry(fx1-fx0,fz1-quayZ,Math.round((fx1-fx0)/terrain.meta.cell),1).rotateX(-Math.PI/2).translate((fx0+fx1)/2,0,(quayZ+fz1)/2);
+   const qp=quay.attributes.position;for(let i=0;i<qp.count;i++)qp.setY(i,terrain.heightAt(qp.getX(i),quayZ));
+   const quayGround=new T.Mesh(quay,mat('#8b9d79'));quayGround.name='Ferry quay collision beyond the DTM';out.collision.add(quayGround);
+  }
   if(harbor&&harbor.length>=3){
    // Keep players safely on the waterfront promenades along Gushan 1st Canal and along the southern
    // PLAY_BOUNDS harbour edge without walking into water or stepping off the collision boundary.
@@ -401,9 +413,12 @@ export function buildWalkWorld(data:WalkBuilding[],structure:CampusStructure,ter
     const [a,b]=clipped,mx=(a[0]+b[0])/2,mz=(a[1]+b[1])/2;
     wall(quayGuards,a,b,terrain.heightAt(mx,mz)-.15,1.35,'#888',.28);
    }
-   // Seal the southern play edge along the ferry promenade & Binhai 2nd Rd (strictly inside PLAY_BOUNDS[3]).
-   const southZ=PLAY_BOUNDS[3]-.18;
-   wall(quayGuards,[346,southZ],[796,southZ],terrain.heightAt(420,southZ)-.2,1.35,'#888',.24);
+   // Seal the southern play edge: the ferry quay, then the south side of 濱海一路 in front of the ferry hall
+   // (south of PLAY_BOUNDS, src/world/ferry-front.ts), then along z 743.82 to x 796.
+   for(let i=1;i<SOUTH_SEAL.length;i++){
+    const a=SOUTH_SEAL[i-1],b=SOUTH_SEAL[i];
+    wall(quayGuards,a,b,Math.min(terrain.heightAt(a[0],a[1]),terrain.heightAt(b[0],b[1]))-.2,1.35,'#888',.24);
+   }
    out.collision.add(quayGuards);
   }
  }else{

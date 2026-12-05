@@ -69,8 +69,9 @@ describe('multiplayer wire protocol', () => {
 
   it('enforces physical bounds including the fitness studio and Hamasen', () => {
     const withPosition = (p: unknown) => decode(JSON.stringify({ kind: 'pose', epoch: 0, samples: [{ ...sample, p }] }));
-    for (const p of [[-23.8, -30, 189.94], [-700, 0, -1060], [-880, -0.6, 100], [1000, 190, 744]]) expect(withPosition(p)).not.toBeNull();
-    for (const p of [[1001, 0, 0], [-881, -0.6, 0], [0, 0, 745], [0, Infinity, 0], [0, 260, 0], [0, null, 0], [1, 2], '0,0,0']) {
+    // [420, -0.4, 753]: 濱海一路 in front of the ferry hall, south of PLAY_BOUNDS (protocol v4).
+    for (const p of [[-23.8, -30, 189.94], [-700, 0, -1060], [-880, -0.6, 100], [1000, 190, 744], [420, -0.4, 753], [0, 0, 764]]) expect(withPosition(p)).not.toBeNull();
+    for (const p of [[1001, 0, 0], [-881, -0.6, 0], [0, 0, 765], [0, Infinity, 0], [0, 260, 0], [0, null, 0], [1, 2], '0,0,0']) {
       expect(withPosition(p)).toBeNull();
     }
     expect(decode('{"kind":"pose","epoch":0,"samples":[{"t":0,"p":[1e999,0,0],"yaw":0}]}')).toBeNull();

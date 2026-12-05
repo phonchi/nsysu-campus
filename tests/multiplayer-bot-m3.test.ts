@@ -5,6 +5,8 @@ import { BusService, BUS_RIDE_SECONDS } from '../src/walk/bus-call';
 import { inside } from '../src/walk/v12-geometry';
 import type { CampusStructure } from '../src/walk-types';
 import { M3_STAGES } from '../tools/mp_m3_scenario';
+import { PLAY_BOUNDS } from '../src/world/bounds';
+import { FERRY_FRONT_POCKET } from '../src/world/ferry-front';
 
 const data = <T>(file: string): T =>
   JSON.parse(readFileSync(new URL('../public/data/' + file, import.meta.url), 'utf8'));
@@ -44,6 +46,12 @@ describe('M3 bot trajectory against campus data', () => {
     const [x,,z] = pose('sail offshore').p;
     expect(x).toBeLessThan(-700);
     expect(inside([x,z], sail.corridor)).toBe(true);
+  });
+
+  it('walks 濱海一路 in front of the ferry hall, south of PLAY_BOUNDS (protocol v4)', () => {
+    const [x,,z] = pose('walk ferry front').p;
+    expect(z).toBeGreaterThan(PLAY_BOUNDS[3]);
+    expect(inside([x,z], FERRY_FRONT_POCKET)).toBe(true);
   });
 
   it('replays an authored trip that stays onboard at a blocked exit and safely alights at the destination', () => {
