@@ -40,6 +40,7 @@ function status(m: RemoteMember) {
   const s = m.sample;
   if (!s) return '等待位置';
   if (s.space === 'fitness-center-1') return s.mode === 'exercise' ? '活動中 · 在體適能中心' : '在體適能中心';
+  if (s.space.startsWith('eatery-')) return s.anim === 'sit' ? '坐著 · 在餐飲店裡' : '在餐飲店裡';
   if (s.mode !== 'walk') return activity[s.mode] ?? '活動中';
   if (s.space !== 'campus') return '室內活動中';
   return walkingStates[s.anim] ?? '活動中';
@@ -149,6 +150,8 @@ export class WalkParty {
 
   present(time: number, avatar: Avatar, foot: Vector3, passenger: MotionMode, frame?: {
     v12?: V12PresentationContext; riding: boolean; liftDestination?: string; talking: boolean;
+    /** Seat the local player sits on: the sample is taken there, while the capsule keeps its standing spot. */
+    seat?: Vector3;
   }) {
     const context = frame?.v12;
     const motion = finalMotion(context, passenger, !!frame?.riding);
@@ -163,7 +166,7 @@ export class WalkParty {
       this.session.setTransit(motion.carrier, destination, cut);
       return;
     }
-    const sample = sampleLocalPresentation(time, avatar, motion, this.place, !!frame?.talking);
+    const sample = sampleLocalPresentation(time, avatar, motion, this.place, !!frame?.talking, frame?.seat);
     if (context?.surfActive) sample.mode = 'exercise';
     this.session.setPose(sample, cut);
   }

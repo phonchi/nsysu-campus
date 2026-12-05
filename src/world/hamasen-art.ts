@@ -7,6 +7,7 @@ import { inPolygon, type Terrain } from './terrain';
 import { NIGHT_MATERIALS, nightGlow } from '../walk-materials';
 import type { TunnelProfile } from './tunnel-surface';
 import { isHamasenModelFootprint } from './landmarks';
+import { openBridgeMouth } from './shaochuan-ground';
 import { SOUTH_SEAL_RAILS } from './ferry-front';
 import { corridorOf, dashes, greenStripWidth, groundFields, hasMarking, kerbOffset, laneBands, lateral, offsetLine, streetMileage, offsetLineBy, paintsGeometry, parkingStalls,
   roadSections, scooterPose, sectionAt, sideKey, CENTRE_LINE_GAP, CENTRE_LINE_WIDTH, EDGE_LINE_WIDTH, MIN_CENTRE_LINE_TRAVEL, MIN_DASHED_CENTRE_TRAVEL,
@@ -1550,12 +1551,15 @@ export function hamasenStreetGround(context:HamasenContext, roads:readonly Conte
       const my=Math.max(terrain.seaLevel+.12,terrain.heightAt(mx,mz));
       addBox3D(mx,my+.06,mz,segLen,.12,.36,yaw,'#c7c3b8');
       if(Math.min(z0,z1)<743&&segLen>4){
-        addBox3D(mx+lx*.14,my+.96,mz+lz*.14,segLen,.06,.06,yaw,'#556062');
-        addBox3D(mx+lx*.14,my+.52,mz+lz*.14,segLen,.04,.04,yaw,'#6c7678');
-        for(let d=1;d<segLen-1;d+=6){
-          const t=d/segLen,px=T.MathUtils.lerp(x0,x1,t)+lx*.34,pz=T.MathUtils.lerp(z0,z1,t)+lz*.34;
-          const py=Math.max(terrain.seaLevel+.12,terrain.heightAt(px,pz));
-          addBox3D(px,py+.50,pz,.06,.96,.06,yaw,'#556062');
+        for(const [a,b] of openBridgeMouth([x0,z0],[x1,z1])){
+          const length=Math.hypot(b[0]-a[0],b[1]-a[1]),cx=(a[0]+b[0])/2+lx*.34,cz=(a[1]+b[1])/2+lz*.34;
+          addBox3D(cx,my+.96,cz,length,.06,.06,yaw,'#556062');
+          addBox3D(cx,my+.52,cz,length,.04,.04,yaw,'#6c7678');
+          for(let d=1;d<length-1;d+=6){
+            const t=d/length,px=T.MathUtils.lerp(a[0],b[0],t)+lx*.34,pz=T.MathUtils.lerp(a[1],b[1],t)+lz*.34;
+            const py=Math.max(terrain.seaLevel+.12,terrain.heightAt(px,pz));
+            addBox3D(px,py+.50,pz,.06,.96,.06,yaw,'#556062');
+          }
         }
         // Waterfront promenade lamp posts along the east bank of Gushan 1st Canal.
         if(lx>.35&&segLen>12){

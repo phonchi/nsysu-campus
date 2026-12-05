@@ -159,4 +159,18 @@ export function furnishScienceItem(item: InteriorItem, parent: T.Group, office =
       for(let k=0;k<3;k++){const leaf=new T.Mesh(leafGeometry,material(['#66845d','#87a478','#547450'][k]));leaf.scale.set(.025,.055,.025);leaf.position.set(-.02+(k-1)*.018,.10+(k%2)*.025,.19);leaf.rotation.z=(k-1)*.4;g.add(leaf);}
     }else cup(-.02,0,.19,C.cream);
   } else if(kind==='light') {box(w+.06,h,d+.06,0,h/2,0,C.dark);box(w,.015,d,0,-.004,0,C.cream,true);}
+  else if(kind==='shop-shelf') {
+    // Double-sided gondola: one coloured product band per level and side keeps the mesh count low.
+    box(w,.12,d,0,.06,0,C.dark);box(w,h-.12,.04,0,.12+(h-.12)/2,0,C.white);
+    const goods=[C.clay,C.teal,C.brass,C.blue,'#d9734f','#7c9a52'];
+    for(let level=0;level<3;level++){
+      const y=.18+level*(h-.3)/3;box(w,.03,d,0,y,0,C.edge);
+      for(const side of [-1,1]) for(let half=0;half<2;half++) box(w/2-.08,.2,d/2-.1,(half-.5)*w/2,y+.115,side*(d/4+.01),goods[(level*2+half+(side>0?3:0))%goods.length]);
+    }
+  } else if(kind==='fridge') {
+    // Drinks cooler: cabinet, glowing glass door, three rows of bottles behind it.
+    box(w,h,d,0,h/2,0,C.white);box(w-.12,h-.32,.02,0,h/2+.06,d/2+.003,C.blue,true);
+    box(w-.1,.2,.02,0,h-.13,d/2+.004,C.teal);
+    for(let row=0;row<3;row++) box(w-.24,.24,.05,0,.42+row*.48,d/2-.05,[C.clay,'#d9734f','#7c9a52'][row]);
+  }
 }

@@ -118,6 +118,8 @@
 .walk-menu-tabs{display:flex;gap:6px;margin-bottom:14px;border-bottom:2px solid #2a2c4a22}
 .walk-menu-tabs button{padding:8px 16px;border:0;border-bottom:3px solid transparent;background:none;font:inherit;font-weight:700;color:#56657a;cursor:pointer}
 .walk-menu-tabs button[aria-selected=true]{color:#1d2a3a;border-color:#e9b949}
+/* v17: five tabs. A narrow phone scrolls the row sideways instead of clipping the last tab. */
+.walk-menu-tabs{overflow-x:auto}.walk-menu-tabs button{flex:0 0 auto;white-space:nowrap}
 .walk-menu .walk-search{position:relative;margin-bottom:12px}
 .walk-menu .walk-search input{width:100%;padding:10px 14px;border:2px solid #2a2c4a;border-radius:12px;background:#fff;color:#1d2a3a;font:inherit}
 .walk-menu .walk-results{position:static;margin-top:6px;max-height:220px;overflow:auto}
@@ -148,6 +150,8 @@
 .album-note{margin:0;color:#56657a;font-size:13px}
 /* Photo mode */
 .walkthrough.is-photo .walk-hudbar,.walkthrough.is-photo .walk-minimap,.walkthrough.is-photo .q-layer,.walkthrough.is-photo .walk-card,.walkthrough.is-photo .walk-status,.walkthrough.is-photo .walk-attrib,.walkthrough.is-photo .walk-actions,.walkthrough.is-photo .walk-joystick{display:none!important}
+/* v17: the computer screen card gives way to photo mode and to an encounter card or activity invite (same slot). */
+.walkthrough.is-photo .amenity-screen,.encounter-card:not([hidden]):not(.amenity-screen)~.amenity-screen{display:none!important}
 .walkthrough.photo-vignette .walk-canvas::after{content:'';position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 50%,rgba(20,24,40,.45) 100%)}
 .walkthrough.photo-flash .walk-canvas::before{content:'';position:absolute;inset:0;z-index:2;background:#fff;opacity:.8;pointer-events:none}
 .photo-bar{pointer-events:auto;position:absolute;left:50%;bottom:max(20px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:40;display:grid;justify-items:center;gap:8px;font-family:'Noto Sans TC',system-ui,sans-serif}

@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { OutdoorRoutes } from '../src/walk/route';
-import { EDGE_LINE_INSET, PROP_RADIUS, TALL_KINDS, cardSightView, planHamasenStreetProps, streetPropKeepClear, type StreetProp } from '../src/walk/hamasen-street-props';
+import { EDGE_LINE_INSET, PROP_RADIUS, TALL_KINDS, cardSightView, inSightZone, planHamasenStreetProps, streetPropKeepClear, type StreetProp } from '../src/walk/hamasen-street-props';
+import { inPolygon } from '../src/world/terrain';
 import type { CampusStructure, Point2 } from '../src/walk-types';
 
 // P9 review fixes: sightlines to signs and landmark facades, parked vehicles outside the painted edge line,
@@ -70,7 +71,7 @@ describe('哈瑪星 sightlines', () => {
     // A far silhouette stands outside the district, hundreds of metres off: its line is checked for the
     // first 40 m from the viewpoint towards its real position (labelPosition); no furniture stands beyond.
     const far = pois.filter(b => b.poi!.labelPosition);
-    expect(far.map(b => b.name).sort()).toEqual(['打狗英國領事館', '輕軌駁二蓬萊站', '駁二蓬萊倉庫群']);
+    expect(far.map(b => b.name).sort()).toEqual(['輕軌駁二蓬萊站', '駁二蓬萊倉庫群']);
     for (const b of far) {
       const [vx, , vz] = b.poi!.approach, [fx, fz] = b.poi!.labelPosition!, view = cardSightView(b.poi!, true);
       const aim = ((view.x - vx) * (fx - vx) + (view.z - vz) * (fz - vz)) / Math.hypot(view.x - vx, view.z - vz) / Math.hypot(fx - vx, fz - vz);
@@ -80,6 +81,10 @@ describe('哈瑪星 sightlines', () => {
     for (const b of pois) {
       const view = cardSightView(b.poi!, b.kind === 'landmark'), s: Point2 = [view.x, view.z], [vx, , vz] = b.poi!.approach, l = Math.hypot(vx - s[0], vz - s[1]);
       const camera: Point2 = [vx + (vx - s[0]) / l * 5, vz + (vz - s[1]) / l * 5];
+      if (b.kind === 'landmark') {
+        const zone = plan.sights.find(zone => zone.card && zone.x === s[0] && zone.z === s[1]);
+        expect(zone && inSightZone(zone, ...camera), b.name).toBe(true);
+      }
       for (const p of tall) expect(seg(p.x, p.z, s, camera) - reach(p), `${where(p)} hides ${b.name}`).toBeGreaterThan(.9);
     }
   });
@@ -104,8 +109,11 @@ describe('哈瑪星 sightlines', () => {
   });
 
   it('keeps the near and far kerb in front of each landmark open, as seen from its street', () => {
-    // Not the far silhouettes: their streets are outside the district, and the game keeps no kerb open for them.
-    for (const b of pois.filter(b => b.kind === 'landmark' && !b.poi!.labelPosition)) {
+    // The street furniture covers the district. The hilltop veranda has its own card sightline above.
+    const district = structure.context.hamasen!.polygon;
+    const streetLandmarks = pois.filter(b => b.kind === 'landmark' && inPolygon(b.poi!.labelPosition ?? b.poi!.position, district));
+    expect(streetLandmarks).toHaveLength(11);
+    for (const b of streetLandmarks) {
       const [x, z] = b.poi!.position;
       let best: { d: number; p: Point2; width: number } | undefined;
       for (const r of carriageways.filter(r => r.name === b.poi!.street)) for (let i = 1; i < r.points.length; i++) {

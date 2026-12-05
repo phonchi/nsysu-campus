@@ -7,9 +7,11 @@ import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { WalkBuilding,WalkFloor,WalkRoom,Point2,WalkDestination,CampusStructure,ContextBuilding,StairCore,LiftSpec } from './walk-types';
 import { GROUND_Y, PLAY_BOUNDS, inPolygon, type Terrain } from './world/terrain';
+import { SHAOCHUAN_GROUND, SHAOCHUAN_BRIDGE, SHAOCHUAN_RAILS, SHAOCHUAN_SEAL, SHAOCHUAN_EDGE_FENCE } from './world/shaochuan';
+import { pocketCell, touchesPocket, addPocketTerrain, openBridgeMouth, bridgeWidth } from './world/shaochuan-ground';
 import { FERRY_FRONT_GROUND, SOUTH_SEAL } from './world/ferry-front';
 import { projectRoadGeometry, subtractSurfacePolygon, surfaceCutters, type SurfaceVertex } from './world/road-surface';
-import { planScienceInterior, addScienceInterior } from './world/science-interiors';
+import { planScienceInterior, addScienceInterior, SCIENCE_SHOP_ROOMS } from './world/science-interiors';
 import { isHamasenModelFootprint } from './world/landmarks';
 export const FLOOR_HEIGHT=3.7;
 export const floorY=(level:number)=>(level<0?level:level-1)*FLOOR_HEIGHT+.08;
@@ -267,6 +269,100 @@ function cutWall(display:T.Object3D,collision:T.Object3D,a:Point2,b:Point2,y:num
  if(at<L)pairWall(display,collision,[a[0]+dx*at,a[1]+dz*at],b,y,height,color);
 }
 function bridge(display:T.Object3D,collision:T.Object3D,a:Point2,b:Point2,y:number,width=2.1,rails=true){const dx=b[0]-a[0],dz=b[1]-a[1],L=Math.hypot(dx,dz);if(L<.01)return;const nx=-dz/L*width/2,nz=dx/L*width/2;const poly:Point2[]=[[a[0]+nx,a[1]+nz],[a[0]-nx,a[1]-nz],[b[0]-nx,b[1]-nz],[b[0]+nx,b[1]+nz]];const mesh=plane(display,poly,[],y,'#bcb7a6');collision.add(mesh.clone());if(y>1&&rails){for(const sign of [-1,1])pairWall(display,collision,[a[0]+nx*sign,a[1]+nz*sign],[b[0]+nx*sign,b[1]+nz*sign],y,1.0,'#6e7e74',.1);}}
+/** A slim sloping rail between two posts. */
+function railBeam(group:T.Group,a:T.Vector3,b:T.Vector3,width:number) {
+ const direction=b.clone().sub(a);
+ const beam=box(group,width,direction.length(),width,(a.x+b.x)/2,(a.y+b.y)/2,(a.z+b.z)/2,'#556062');
+ beam.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),direction.normalize());
+}
+
+function shaochuanEdges(display:T.Group,collision:T.Group,terrain:Terrain){
+ const guard=new T.Group();guard.name='哨船頭步道封邊';collision.add(guard);
+ const pieces=(line:Point2[],visit:(a:T.Vector3,b:T.Vector3)=>void)=>{
+  for(let i=1;i<line.length;i++){
+   const [x,z]=line[i-1],[u,v]=line[i];
+   const count=Math.max(1,Math.ceil(Math.hypot(u-x,v-z)/4));
+   const at=(j:number)=>{const px=x+(u-x)*j/count,pz=z+(v-z)*j/count;return new T.Vector3(px,terrain.heightAt(px,pz),pz);};
+   let a=at(0);for(let j=1;j<=count;j++){const b=at(j);visit(a,b);a=b;}
+  }
+ };
+ for(const line of SHAOCHUAN_SEAL)pieces(line,(a,b)=>{
+  const low=Math.min(a.y,b.y)-.25;
+  wall(guard,[a.x,a.z],[b.x,b.z],low,Math.max(a.y,b.y)+1.6-low,'#888',.16);
+ });
+ // Only unstable ground and water get handrails. At a dry outer edge, a low
+ // stone boundary follows the slope without fencing in the roads behind it.
+ const tiles=new Map<string,{centre:T.Vector3;rails:T.Matrix4[];stone:T.Matrix4[]}>();
+ const up=new T.Vector3(0,1,0);
+ const tileAt=(p:T.Vector3)=>{
+  const tx=Math.floor(p.x/64),tz=Math.floor(p.z/64),key=tx+','+tz;
+  let tile=tiles.get(key);
+  if(!tile){
+   const x=tx*64+32,z=tz*64+32;
+   tile={centre:new T.Vector3(x,terrain.heightAt(x,z),z),rails:[],stone:[]};
+   tiles.set(key,tile);
+  }
+  return tile;
+ };
+ for(const line of SHAOCHUAN_RAILS)pieces(line,(a,b)=>{
+  const tile=tileAt(a),dir=b.clone().sub(a),len=dir.length();
+  if(len<.01)return;
+  const mid=a.clone().lerp(b,.5).sub(tile.centre),rotation=new T.Quaternion().setFromUnitVectors(up,dir.normalize());
+  for(const h of [.55,1]){
+   const at=mid.clone().addScaledVector(up,h);
+   tile.rails.push(new T.Matrix4().compose(at,rotation,new T.Vector3(.07,len,.07)));
+  }
+  const post=a.clone().sub(tile.centre).addScaledVector(up,.5);
+  tile.rails.push(new T.Matrix4().compose(post,new T.Quaternion(),new T.Vector3(.08,1,.08)));
+ });
+ for(const line of SHAOCHUAN_EDGE_FENCE)pieces(line,(a,b)=>{
+  const tile=tileAt(a),along=b.clone().sub(a);
+  if(along.lengthSq()<.0001)return;
+  const across=new T.Vector3(-along.z,0,along.x).normalize().multiplyScalar(.35);
+  const middle=a.clone().lerp(b,.5).sub(tile.centre).addScaledVector(up,.45);
+  // The ends are vertical, so adjacent segments meet on both climbs and bends.
+  tile.stone.push(new T.Matrix4().makeBasis(along,new T.Vector3(0,1.2,0),across).setPosition(middle));
+ });
+ const addBatch=(centre:T.Vector3,matrices:T.Matrix4[],name:string,color:string)=>{
+  if(!matrices.length)return;
+  const mesh=new T.InstancedMesh(unitBox,mat(color),matrices.length);
+  matrices.forEach((matrix,i)=>mesh.setMatrixAt(i,matrix));
+  mesh.computeBoundingSphere();
+  const lod=new T.LOD();lod.name=name;lod.position.copy(centre);
+  lod.addLevel(mesh,0);lod.addLevel(new T.Group(),115);display.add(lod);
+ };
+ for(const {centre,rails,stone} of tiles.values()){
+  addBatch(centre,rails,'哨船頭步道欄杆','#556062');
+  addBatch(centre,stone,'哨船頭外緣石牆','#929485');
+ }
+}
+
+function canalFootbridge(display:T.Group,collision:T.Group,terrain:Terrain){
+ const [west,east]=SHAOCHUAN_BRIDGE;
+ const a=new T.Vector3(west[0],terrain.heightAt(...west)+.04,west[1]);
+ const b=new T.Vector3(east[0],terrain.heightAt(...east)+.04,east[1]);
+ const delta=b.clone().sub(a);
+ const side=new T.Vector3(-delta.z,0,delta.x).normalize().multiplyScalar(bridgeWidth/2);
+ const group=new T.Group();group.name='一號船渠景觀橋';display.add(group);
+ // A shallow segmental arch meets the mapped approaches at terrain height.
+ const at=(t:number)=>{const p=a.clone().lerp(b,t);p.y+=2.4*Math.sin(Math.PI*t);return p;};
+ const spans=16;
+ for(let i=0;i<spans;i++){
+  const p=at(i/spans),q=at((i+1)/spans);
+  const deck=addRamp(group,p,q,bridgeWidth);collision.add(deck.clone());
+  for(const sign of [-1,1]){
+   const l=p.clone().addScaledVector(side,sign),r=q.clone().addScaledVector(side,sign);
+   const low=Math.min(l.y,r.y)-.14;
+   wall(collision,[l.x,l.z],[r.x,r.z],low,Math.max(l.y,r.y)+1.08-low,'#888',.12);
+   box(group,.08,1.05,.08,l.x,l.y+.525,l.z,'#556062');
+   for(const y of [.46,1.05]){
+    const lift=new T.Vector3(0,y,0);
+    railBeam(group,l.clone().add(lift),r.clone().add(lift),.075);
+   }
+  }
+ }
+ batchVisual(group);
+}
 interface BridgeSegment {a:Point2;b:Point2;width:number;}
 function exteriorBridgeRails(display:T.Object3D,collision:T.Object3D,segments:BridgeSegment[],y:number,landing:BridgeSegment){
  if(y<1)return;
@@ -329,6 +425,9 @@ export const CAMPUS_GROUND:[number,number,number,number]=[-480,-330,260,510];
 /** With `terrain`, ground outside the flat pad follows the DEM (display + collision) and exterior context extends to PLAY_BOUNDS. */
 export function buildWalkWorld(data:WalkBuilding[],structure:CampusStructure,terrain?:Terrain):WalkWorld{
  const out:WalkWorld={display:new T.Group(),collision:new T.Group(),doors:[],floors:[],destinations:[],spawn:new T.Vector3(),frames:new Map(),scales:new Map(),lifts:[],bounds:new T.Box3()};
+ // These tiles share indexed metre-grid geometry with the display. Keep them
+ // out of the general collision merge, which expands every triangle's vertices.
+ const pocketCollision=new T.Group();
  for(const b of data){if(!structure.placements[b.id])throw new Error('Missing placement for '+b.id);out.frames.set(b.id,buildingFrame(structure,b.id));out.scales.set(b.id,structure.placements[b.id].scale);}
  out.display.userData.surfaceVersion=out.collision.userData.surfaceVersion=terrain?.surfaceVersion??'flat-ground-v1';
  const scFrame=out.frames.get('SC')??new T.Matrix4();out.spawn.set(6,.2,44).applyMatrix4(scFrame);out.spawn.y=.2;
@@ -362,6 +461,8 @@ export function buildWalkWorld(data:WalkBuilding[],structure:CampusStructure,ter
   // Use aligned render tiles so off-screen terrain can be culled. Full-resolution
   // supporting triangles remain in collision and around the terrain-draped roads.
   const span=80;
+  const [sx0,sz0,sx1,sz1]=SHAOCHUAN_GROUND;
+  const touchesTile=(x:number,z:number,right:number,bottom:number)=>x<sx1+8&&z<sz1+8&&right>sx0-8&&bottom>sz0-8;
   for(let j=0;j<rows-1;j+=span)for(let i=0;i<cols-1;i+=span){
    const x=origin[0]+i*cell,z=origin[1]+j*cell;
    const right=origin[0]+Math.min(i+span,cols-1)*cell,bottom=origin[1]+Math.min(j+span,rows-1)*cell;
@@ -369,33 +470,41 @@ export function buildWalkWorld(data:WalkBuilding[],structure:CampusStructure,ter
    const detail=play[2]>play[0]&&play[3]>play[1];
    const playable=(px:number,pz:number)=>px>=gx0&&px<=gx1&&pz>=gz0&&pz<=gz1;
    const dry=(px:number,pz:number)=>terrain.heightAt(px,pz)>=terrain.seaLevel-.15;
-   const coarse=terrain.mesh([x,z,right,bottom],(px,pz)=>pad(px,pz)||playable(px,pz)||!dry(px,pz),2,displayCarves);
+   const coarse=terrain.mesh([x,z,right,bottom],(px,pz)=>pad(px,pz)||playable(px,pz)||!dry(px,pz),2,displayCarves,(cx,cz)=>!touchesPocket(cx,cz));
+   if(touchesTile(x,z,right,bottom)){
+    // Complete the remainder of each removed 8 m cell at native resolution.
+    const adjacent=terrain.mesh([x,z,right,bottom],(px,pz)=>pad(px,pz)||!dry(px,pz),1,displayCarves,(cx,cz)=>
+     !playable(cx+cell/2,cz+cell/2)&&!pocketCell(cx,cz)&&touchesPocket(origin[0]+Math.floor((cx-origin[0])/8)*8,origin[1]+Math.floor((cz-origin[1])/8)*8));
+    if(adjacent.index?.count){const m=new T.Mesh(adjacent,displayMaterial);m.name='DEM terrain far';m.receiveShadow=true;displayGround.add(m);}else adjacent.dispose();
+   }
    if(detail){
-    const fine=terrain.mesh(play,(px,pz)=>pad(px,pz)||!dry(px,pz),1,displayCarves);
+    const fine=terrain.mesh(play,(px,pz)=>pad(px,pz)||!dry(px,pz),1,displayCarves,(cx,cz)=>!pocketCell(cx,cz));
     if(fine.index?.count){const m=new T.Mesh(fine,displayMaterial);m.name='DEM terrain playable';m.receiveShadow=true;displayGround.add(m);}else fine.dispose();
    }
    if(coarse.index?.count){const m=new T.Mesh(coarse,displayMaterial);m.name='DEM terrain far';m.receiveShadow=true;displayGround.add(m);}else coarse.dispose();
   }
+  addPocketTerrain(displayGround,pocketCollision,terrain,displayMaterial,displayCarves);
   out.display.add(displayGround);
   const district=structure.context.hamasen?.polygon;
   // Keep every dry metre of the ferry promenade & southern waterfront inside PLAY_BOUNDS solid
   // so no visual ground strip between ferryHarbor (x=349) and hamasen.polygon ever drops the player.
   const ferryShore=(x:number,z:number)=>x>=276&&x<=804&&z>=676&&z<=PLAY_BOUNDS[3]&&(!harbor||!inPolygon([x,z],harbor));
   const outsidePlay=(x:number,z:number)=>(x>952||z>700)&&(!district||!inPolygon([x,z],district))&&!ferryShore(x,z);
-  const solid=new T.Mesh(terrain.mesh(PLAY_BOUNDS,(x,z)=>pad(x,z)||outsidePlay(x,z)),mat('#8b9d79'));
+  const solid=new T.Mesh(terrain.mesh(PLAY_BOUNDS,(x,z)=>pad(x,z)||outsidePlay(x,z),1,[],(x,z)=>!pocketCell(x,z)),mat('#8b9d79'));
   solid.name='DEM terrain collision';out.collision.add(solid);
   // 濱海一路 in front of the ferry hall runs south of PLAY_BOUNDS: its dry ground is solid too, sealed below by SOUTH_SEAL.
   const frontGround=new T.Mesh(terrain.mesh(FERRY_FRONT_GROUND,(x,z)=>z<=PLAY_BOUNDS[3]||pad(x,z)||!!harbor&&inPolygon([x,z],harbor)),mat('#8b9d79'));
   frontGround.name='DEM terrain collision · ferry front';out.collision.add(frontGround);
-  // The DTM's last row is z 752; the surveyed quay under 濱海一路 continues south of it (hamasen-art ferryLand,
-  // roads drape on the clamped edge height). Carry that edge height south as flat collision ground.
+  // Older DTM exports ended at z 752. Extend their last row only if the quay still lies outside the DEM.
   const quayZ=terrain.meta.origin[1]+(terrain.meta.rows-1)*terrain.meta.cell,[fx0,,fx1,fz1]=FERRY_FRONT_GROUND;
   if(fz1>quayZ){
    const quay=new T.PlaneGeometry(fx1-fx0,fz1-quayZ,Math.round((fx1-fx0)/terrain.meta.cell),1).rotateX(-Math.PI/2).translate((fx0+fx1)/2,0,(quayZ+fz1)/2);
    const qp=quay.attributes.position;for(let i=0;i<qp.count;i++)qp.setY(i,terrain.heightAt(qp.getX(i),quayZ));
    const quayGround=new T.Mesh(quay,mat('#8b9d79'));quayGround.name='Ferry quay collision beyond the DTM';out.collision.add(quayGround);
   }
+  shaochuanEdges(out.display,out.collision,terrain);
   if(harbor&&harbor.length>=3){
+   canalFootbridge(out.display,out.collision,terrain);
    // Keep players safely on the waterfront promenades along Gushan 1st Canal and along the southern
    // PLAY_BOUNDS harbour edge without walking into water or stepping off the collision boundary.
    const quayGuards=new T.Group();quayGuards.name='Hamasen canal quay guardrails';
@@ -410,8 +519,9 @@ export function buildWalkWorld(data:WalkBuilding[],structure:CampusStructure,ter
     if(Math.max(rawA[0],rawB[0])<284)continue;
     const clipped=clipSouth(rawA,rawB);
     if(!clipped)continue;
-    const [a,b]=clipped,mx=(a[0]+b[0])/2,mz=(a[1]+b[1])/2;
-    wall(quayGuards,a,b,terrain.heightAt(mx,mz)-.15,1.35,'#888',.28);
+    for(const [a,b] of openBridgeMouth(...clipped)){
+     wall(quayGuards,a,b,terrain.heightAt((a[0]+b[0])/2,(a[1]+b[1])/2)-.15,1.35,'#888',.28);
+    }
    }
    // Seal the southern play edge: the ferry quay, then the south side of 濱海一路 in front of the ferry hall
    // (south of PLAY_BOUNDS, src/world/ferry-front.ts), then along z 743.82 to x 796.
@@ -516,7 +626,7 @@ export function buildWalkWorld(data:WalkBuilding[],structure:CampusStructure,ter
      if(!door){const dg=new T.Group();dg.userData.dynamicDoor=true;dg.position.set(dp[0],y,dp[1]);dg.rotation.y=-Math.atan2(uz,ux);fg.add(dg);const hinge=new T.Group();hinge.position.x=-w/2;dg.add(hinge);box(hinge,w-.06,2.22,.065,w/2,1.11,0,palette.wood);box(hinge,.28,.55,.07,w*.52,1.5,0,palette.glass);box(hinge,.09,.05,.14,w-.13,1.0,-.07,'#d8cb9b');const position=new T.Vector3(dp[0],y,dp[1]).applyMatrix4(frame);const worldTangent=new T.Vector3(ux,0,uz).transformDirection(frame);const worldWidth=w*scale;const closedBox=new T.Box3().setFromCenterAndSize(position.clone().add(new T.Vector3(0,1.1,0)),new T.Vector3(Math.abs(worldTangent.x)*worldWidth+.15,2.2,Math.abs(worldTangent.z)*worldWidth+.15));door={id:o.id,position,outside:outsidePoint,inside:insidePoint,group:dg,panel:hinge,closedBox,normal:new T.Vector3(-n.x,0,-n.y).transformDirection(frame),open:0,target:0,label:b.id==='SC'?scienceDoorLabel(room,portals.find(p=>p.id===o.id)?.roomIds,rooms):portals.find(p=>p.id===o.id)?.roomIds.map(id=>{const r=rooms.find(r=>r.id===id);return r?.kind==='restroom'?r.displayName??'廁所':r?.displayName?`${r.code??''} ${r.displayName}`.trim():r?.code;}).filter(Boolean).join('／')||room.code||(room.name&&!room.name.includes('候選')?room.name:'未編號空間'),buildingId:b.id,floorId:f.id};portalVisuals.set(o.id,door);out.doors.push(door);}
      if(o.id===primary){primaryDoor={...door,outside:outsidePoint,inside:insidePoint};}
     }
-    if(primaryDoor)out.destinations.push({id:room.id,category:room.kind==='restroom'?'restroom':'room',aliases:room.aliases,gender:room.gender,accessible:room.accessible,label:room.code??(room.kind==='restroom'?room.displayName??'廁所':b.id==='SC'?'教室':`${b.id} ${f.label} · 未編號空間 ${f.rooms.indexOf(room)+1}`),displayName:room.displayName,buildingId:b.id,floorId:f.id,roomId:room.id,doorId:primaryDoor.id,position:primaryDoor.outside.toArray(),level:f.level});
+    if(primaryDoor)out.destinations.push({id:room.id,category:room.kind==='restroom'?'restroom':'room',aliases:room.aliases??(SCIENCE_SHOP_ROOMS[room.id]?['福利社','理院福利社','理百','翠理商行']:undefined),gender:room.gender,accessible:room.accessible,label:room.code??SCIENCE_SHOP_ROOMS[room.id]??(room.kind==='restroom'?room.displayName??'廁所':b.id==='SC'?'教室':`${b.id} ${f.label} · 未編號空間 ${f.rooms.indexOf(room)+1}`),displayName:room.displayName,buildingId:b.id,floorId:f.id,roomId:room.id,doorId:primaryDoor.id,position:primaryDoor.outside.toArray(),level:f.level});
     if(room.kind==='restroom'){
      const layout=planRestroom(room,f.access,scale);
      (fg.userData.restrooms??=[]).push(layout);addRestroomInterior(layout,rg,fc,y,scale);
@@ -526,7 +636,9 @@ export function buildWalkWorld(data:WalkBuilding[],structure:CampusStructure,ter
      addScienceInterior(layout,rg,fc,y,scale);
     }else{
     const cols=Math.min(3,Math.max(1,Math.floor((size.x-2)/2))),rows=Math.min(3,Math.max(1,Math.floor((size.y-2)/2)));
-    for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){const x=bounds.min.x+1.2+c*2.1,z=bounds.min.y+1.5+r*2;let inside=false;for(let i=0,j=p.length-1;i<p.length;j=i++){if((p[i][1]>z)!==(p[j][1]>z)&&x<(p[j][0]-p[i][0])*(z-p[i][1])/(p[j][1]-p[i][1])+p[i][0])inside=!inside;}if(!inside||openings.some(o=>Math.hypot(x-o.p[0],z-o.p[1])<2.0)||x>bounds.max.x-.7||z>bounds.max.y-.7)continue;box(rg,1.25,.09,.65,x,y+.77,z,'#ac9675');for(const sign of [-1,1])box(rg,.07,.7,.07,x+sign*.48,y+.35,z,'#69756c');box(rg,.45,.08,.45,x,y+.45,z+.75,'#6e877a');box(rg,.45,.5,.06,x,y+.68,z+.96,'#6e877a');}
+    for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){const x=bounds.min.x+1.2+c*2.1,z=bounds.min.y+1.5+r*2;let inside=false;for(let i=0,j=p.length-1;i<p.length;j=i++){if((p[i][1]>z)!==(p[j][1]>z)&&x<(p[j][0]-p[i][0])*(z-p[i][1])/(p[j][1]-p[i][1])+p[i][0])inside=!inside;}if(!inside||openings.some(o=>Math.hypot(x-o.p[0],z-o.p[1])<2.0)||x>bounds.max.x-.7||z>bounds.max.y-.7)continue;box(rg,1.25,.09,.65,x,y+.77,z,'#ac9675');for(const sign of [-1,1])box(rg,.07,.7,.07,x+sign*.48,y+.35,z,'#69756c');box(rg,.45,.08,.45,x,y+.45,z+.75,'#6e877a');box(rg,.45,.5,.06,x,y+.68,z+.96,'#6e877a');
+     // v17 生活互動: the chair that was just built (seat board centre, building-local; its back is on local +Z).
+     (fg.userData.chairs??=[]).push({id:`${room.id}:${r}-${c}`,x,z:z+.75,polygon:p});}
     if(size.x>3&&size.y>3)box(rg,Math.min(3,size.x-1),1.15,.06,(bounds.min.x+bounds.max.x)/2,y+1.6,bounds.min.y+.15,'#355b52');
     }
    }
@@ -548,6 +660,8 @@ export function buildWalkWorld(data:WalkBuilding[],structure:CampusStructure,ter
  }
  for(const f of out.floors)batchVisual(f.group);
  const context=new T.Group();for(const child of [...out.display.children])if(child instanceof T.Mesh)context.add(child);out.display.add(context);batchVisual(context);
- out.display.updateMatrixWorld(true);out.collision.updateMatrixWorld(true);out.bounds.setFromObject(out.display);mergeStatic(out.collision);out.collision.updateMatrixWorld(true);return out;
+ out.display.updateMatrixWorld(true);out.collision.updateMatrixWorld(true);out.bounds.setFromObject(out.display);mergeStatic(out.collision);
+ if(pocketCollision.children.length)out.collision.add(pocketCollision);
+ out.collision.updateMatrixWorld(true);return out;
 }
 export function geometryArrays(root:T.Object3D){const positions:number[]=[],indices:number[]=[];root.updateWorldMatrix(true,true);root.traverse(o=>{if(!(o instanceof T.Mesh))return;const g=o.geometry,a=g.attributes.position,offset=positions.length/3,v=new T.Vector3();for(let i=0;i<a.count;i++){v.fromBufferAttribute(a,i).applyMatrix4(o.matrixWorld);positions.push(v.x,v.y,v.z);}if(g.index){for(let i=0;i<g.index.count;i++)indices.push(offset+g.index.getX(i));}else for(let i=0;i<a.count;i++)indices.push(offset+i);});return {positions,indices};}

@@ -22,7 +22,7 @@ DATA = ROOT / 'public/data'
 GROUND_Y = -0.055                                  # src/world/terrain.ts
 PLAY_BOUNDS = (-700.0, -1060.0, 1000.0, 744.0)     # src/world/bounds.ts (xmin, zmin, xmax, zmax)
 SEA_BOUNDS = (-880, -700, -180, 616)
-WORLD_BOUNDS = (-880.0, -1060.0, 1000.0, 764.0)
+WORLD_BOUNDS = (-880.0, -1060.0, 1000.0, 1004.0)
 SEA_MARGIN = 4
 CAMPUS_GROUND = (-330.0, -330.0, 260.0, 480.0)     # src/walk-world.ts
 # src/walk-art.ts:153 目前的沙灘多邊形（Astra 之後會把南端從網球區退開）。

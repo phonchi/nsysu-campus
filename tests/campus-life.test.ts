@@ -51,6 +51,25 @@ describe('NSYSU on-campus dining and dormitory POIs', () => {
     expect(info.SC.facts.some(f => f.includes('理院福利社'))).toBe(true);
   });
 
+  it('places 翠理商行（理百） in the SC basement room beside the central stair, with the posted hours', () => {
+    const shop = info['campus-poi-sc-coop'];
+    expect(shop.name).toBe('翠理商行（理百）');
+    expect(shop.facts.join()).toContain('平常日 07:00–18:30');
+    expect(shop.links.some(l => l.url.startsWith('https://property-oga.nsysu.edu.tw/'))).toBe(true);
+    const sc = read<{ floors: { id: string; rooms: { id: string; polygon: [number, number][] }[] }[] }>('public/data/walkthrough/SC.json');
+    const room = sc.floors.find(f => f.id === 'SC-B1')!.rooms.find(r => r.id === 'SC-B1-region-009')!;
+    const structure = read<{ placements: Record<string, { x: number; z: number; rotation: number; scale: number }> }>('public/data/walkthrough/campus-structure.json');
+    const p = structure.placements.SC, c = Math.cos(p.rotation), s = Math.sin(p.rotation);
+    const world = room.polygon.map(([x, z]): [number, number] => [p.x + p.scale * (x * c + z * s), p.z + p.scale * (-x * s + z * c)]);
+    const [x, z] = shop.poi.position;
+    let inside = false;
+    for (let i = 0, j = world.length - 1; i < world.length; j = i++) {
+      const [ax, az] = world[i], [bx, bz] = world[j];
+      if ((az > z) !== (bz > z) && x < (bx - ax) * (z - az) / (bz - az) + ax) inside = !inside;
+    }
+    expect(inside).toBe(true);
+  });
+
   it('provides 3D UI labels and walkable outdoor routes from SC to every dining and dorm anchor', () => {
     const labels = hamasenUiLabels(info);
     const start = routes.anchor('SC-1F') ?? routes.anchor('SC') ?? routes.anchor('ACTIVITY')!;

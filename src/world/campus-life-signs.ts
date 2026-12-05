@@ -14,11 +14,14 @@ interface CampusSignSpec {
   yaw: number;
   width?: number;
   height?: number;
+  /** Indoor sign hung from the storey ceiling (rods instead of posts), clear of walkers' heads. */
+  hanging?: boolean;
 }
 
 const CAMPUS_SIGNS: readonly CampusSignSpec[] = [
   { id: 'shanhai-lou', title: '山海樓饗食廣場', sub: '活動中心 2F・學生餐廳', color: '#b8452d', x: -155.5, z: -167.2, yaw: 0, width: 2.4, height: .96 },
-  { id: 'sc-coop', title: '理院福利社（B1）', sub: '週一至五 07:30–17:30', color: '#287659', x: 10.6, z: 108.5, yaw: Math.PI * .5, width: 2.2, height: .88 },
+  // SC 1F, just east of the central stair (SC-stair-2) on the way to the B1 shop (SC-B1-region-009, 示意).
+  { id: 'sc-coop', title: '↓ B1 翠理商行（理百）', sub: '中央樓梯下樓・平日 07:00–18:30', color: '#287659', x: -8.25, z: 111.0, yaw: Math.PI * .5, width: 2.1, height: .78, hanging: true },
   { id: 'cuiheng-e', title: '翠亨 E 餐廳（E 餐）', sub: '翠亨 E 棟 1F・三餐麵食', color: '#c25232', x: 196.8, z: -186.5, yaw: Math.PI * .15, width: 2.3, height: .92 },
   { id: 'wuling-milo', title: '武嶺米羅餐廳', sub: '武嶺一村・三餐與宵夜', color: '#a8442a', x: -267.2, z: -305.5, yaw: -Math.PI * .5, width: 2.3, height: .92 },
   { id: 'louisa-360', title: '路易莎', sub: '360 藝文空間 1F・07:00–21:00', color: '#6b4630', x: -176.5, z: -70.5, yaw: 0, width: 2.2, height: .92 },
@@ -86,14 +89,16 @@ export function campusLifeSigns(terrain?: Terrain): T.Group {
   CAMPUS_SIGNS.forEach((s, i) => {
     const gy = terrain ? terrain.heightAt(s.x, s.z) : -.055;
     const w = s.width ?? 2.2, h = s.height ?? .9;
-    const boardY = gy + 1.95;
+    const boardY = gy + (s.hanging ? 2.62 : 1.95);
     const q = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), s.yaw);
     const right = new T.Vector3(1, 0, 0).applyQuaternion(q);
     const forward = new T.Vector3(0, 0, 1).applyQuaternion(q);
     // Two slender support posts + thin sign housing.
     for (const side of [-1, 1]) {
       const px = s.x + right.x * side * (w * .38), pz = s.z + right.z * side * (w * .38);
-      const pm = new T.Matrix4().compose(new T.Vector3(px, gy + 1.15, pz), q, new T.Vector3(1, 2.3, 1));
+      // Posts stand on the ground; hanging rods run from the board top to just under the 3.7 m storey ceiling.
+      const [cy, len] = s.hanging ? [(boardY + h / 2 + gy + 3.62) / 2, gy + 3.62 - boardY - h / 2] : [gy + 1.15, 2.3];
+      const pm = new T.Matrix4().compose(new T.Vector3(px, cy, pz), q, new T.Vector3(s.hanging ? .5 : 1, len, s.hanging ? .5 : 1));
       frames.push(colored(postGeo, pm, '#465256'));
     }
     const bm = new T.Matrix4().compose(new T.Vector3(s.x, boardY, s.z), q, new T.Vector3(w + .08, h + .08, .09));

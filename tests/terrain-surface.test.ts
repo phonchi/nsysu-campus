@@ -1,3 +1,5 @@
+import { SHAOCHUAN_GROUND, SHAOCHUAN_ROADS } from '../src/world/shaochuan';
+import { PLAY_BOUNDS } from '../src/world/bounds';
 import { describe,it,expect } from 'vitest';
 import { Raycaster,Vector3,Mesh,MeshBasicMaterial,DoubleSide } from 'three';
 import { loadTerrain } from './terrain-fixture';
@@ -38,6 +40,19 @@ describe('roads share actual terrain planes',()=>{
  it('subtracts buildings and stops incoming lane markings at same-level road crossings',()=>{
   const t=synthetic(),layers=buildRoadLayers([{id:'a',kind:'service',width:2,points:[[0,6],[12,6]]},{id:'b',kind:'service',width:2,points:[[6,0],[6,12]]}],t,[0,0,12,12],[[[9,5],[11,5],[11,7],[9,7]]]);
   for(const layer of layers){for(const g of [layer.base,layer.markings].filter(Boolean) as import('three').BufferGeometry[]){expect(maxError(g,t,g===layer.base ? .006:.012)).toBeLessThan(1e-5);const p=g.attributes.position;for(let k=0;k<p.count;k+=3){const x=(p.getX(k)+p.getX(k+1)+p.getX(k+2))/3,z=(p.getZ(k)+p.getZ(k+1)+p.getZ(k+2))/3;expect(x>9.0001&&x<10.9999&&z>5.0001&&z<6.9999).toBe(false);if(g===layer.markings)expect(x>5.0001&&x<6.9999&&z>5.0001&&z<6.9999).toBe(false);}g.dispose();}}
+ });
+ it('drapes the scenic stair south of PLAY_BOUNDS and preserves ordinary road clipping',()=>{
+  const terrain=loadTerrain();
+  const stair=SHAOCHUAN_ROADS.find(road=>road.id==='shaochuan-81160497')!;
+  const ordinary={...stair,id:'ordinary-road'};
+  const layers=buildRoadLayers([ordinary,stair],terrain,PLAY_BOUNDS,[],PLAY_BOUNDS[3],{
+   bounds:new Map([[stair.id,SHAOCHUAN_GROUND]]),accept:()=>true,
+  });
+  expect(layers.map(layer=>layer.id)).toEqual([stair.id]);
+  expect(layers[0].foot).toBe(true);
+  expect(layers[0].base.boundingBox!.min.z).toBeGreaterThan(PLAY_BOUNDS[3]);
+  expect(maxError(layers[0].base,terrain,.006)).toBeLessThan(.0001);
+  layers[0].base.dispose();
  });
  it('clips re-entering paths without joining across an outside gap',()=>{
   const paths=clippedRoadPaths([[1,1],[5,1],[5,5],[1,5],[1,1]],[0,0,3,3]);expect(paths).toHaveLength(2);expect(paths[0]).toEqual([[1,1],[3,1]]);expect(paths[1]).toEqual([[1,3],[1,1]]);

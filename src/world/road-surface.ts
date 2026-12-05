@@ -108,18 +108,22 @@ export function geometryFootprints(g:T.BufferGeometry):Point2[][]{
 }
 export interface SurfaceRoad {id:string;kind:string;width:number;points:Point2[];tunnel?:boolean;bridge?:boolean;visualOnly?:true;marking?:'none'|'edge'|'centre';district?:string}
 export interface RoadLayer {id:string;foot:boolean;base:T.BufferGeometry;markings?:T.BufferGeometry}
-export function buildRoadLayers(roads:readonly SurfaceRoad[],terrain:Terrain,box:[number,number,number,number],exclude:Point2[][]=[],southVisualLimit=box[3]):RoadLayer[]{
- const foot=(r:SurfaceRoad)=>['footway','path','steps','pedestrian','cycleway'].includes(r.kind);
+export function buildRoadLayers(roads:readonly SurfaceRoad[],terrain:Terrain,box:[number,number,number,number],exclude:Point2[][]=[],southVisualLimit=box[3],
+ extension?:{ bounds:ReadonlyMap<string,[number,number,number,number]>; accept:(x:number,z:number)=>boolean }):RoadLayer[]{
+ const extra=(r:SurfaceRoad)=>extension?.bounds.has(r.id)??false;
+ const foot=(r:SurfaceRoad)=>['footway','path','steps','pedestrian','cycleway'].includes(r.kind)||(r.kind==='track'&&extra(r));
  const sections=roadSections(roads);
- const paths=roads.filter(r=>!r.tunnel).sort((a,b)=>Number(foot(a))-Number(foot(b))||b.width-a.width).flatMap(r=>clippedRoadPaths(carriagewayMiddle(r,sections.get(r)),r.visualOnly?[box[0],box[1],box[2],southVisualLimit]:box).map(points=>{const source=carriagewayRibbon(r,points,sections.get(r));return {r,source,polys:geometryFootprints(source)};}));
+ const clipBounds=(r:SurfaceRoad):[number,number,number,number]=>extension?.bounds.get(r.id)??(r.visualOnly?[box[0],box[1],box[2],southVisualLimit]:box);
+ const paths=roads.filter(r=>!r.tunnel).sort((a,b)=>Number(extra(a))-Number(extra(b))||Number(foot(a))-Number(foot(b))||b.width-a.width).flatMap(r=>clippedRoadPaths(carriagewayMiddle(r,sections.get(r)),clipBounds(r)).map(points=>{const source=carriagewayRibbon(r,points,sections.get(r));return {r,source,polys:geometryFootprints(source)};}));
  const layers:RoadLayer[]=[],solid=surfaceCutters(exclude),used:Cutter[]=[];
  const all=paths.map(p=>surfaceCutters(p.polys));
  for(let k=0;k<paths.length;k++){
-  const {r,source}=paths[k],base=projectRoadGeometry(source,terrain,{offset:.006,cutters:[...solid,...used]});
+  const {r,source}=paths[k],accept=extra(r)?extension?.accept:undefined;
+  const base=projectRoadGeometry(source,terrain,{offset:.006,cutters:[...solid,...used],accept});
   // The road union is a single surface. At crossings, every incoming edge/centre marking stops.
   // A lane surveyed without painted lines (marking 'none') gets no marking layer at all, and neither does a
   // district street whose lines hamasen-art draws at their real width.
-  const markings=foot(r)||r.marking==='none'||paintsGeometry(r)?undefined:projectRoadGeometry(source,terrain,{offset:.012,cutters:[...solid,...all.flatMap((c,i)=>paths[i].r.id===r.id?[]:c)]});
+  const markings=foot(r)||r.marking==='none'||paintsGeometry(r)?undefined:projectRoadGeometry(source,terrain,{offset:.012,accept,cutters:[...solid,...all.flatMap((c,i)=>paths[i].r.id===r.id?[]:c)]});
   if(base.attributes.position.count)layers.push({id:r.id,foot:foot(r),base,markings});else {base.dispose();markings?.dispose();}
   used.push(...all[k]);source.dispose();
  }

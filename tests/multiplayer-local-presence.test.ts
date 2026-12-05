@@ -78,3 +78,15 @@ it('tracks a stair flight through an opening, keeps a landing through jitter, an
   expect(canSeePartyPlace(gym, outdoor, 1, lookup.isFirstFloor)).toBe(false);
   expect(canSeePartyPlace(gym, gym, 1, lookup.isFirstFloor)).toBe(true);
 });
+
+// v17 W3 review: a seated player's model is moved onto the seat while the render root stays at the standing spot.
+it('samples a seated player at the seat, with the same p and sit fields', () => {
+  const avatar = new Avatar(), seat = new Vector3(10.5, 3.9, 14.2);
+  avatar.root.position.set(8, 3.4, 12); avatar.state = 'sit';
+  const seated = sampleLocalPresentation(100, avatar, {kind:'walk'}, {space:'campus'}, false, seat);
+  expect(seated).toMatchObject({p:[10.5,3.9,14.2], anim:'sit', mode:'walk', space:'campus'});
+  expect(Object.keys(seated).sort()).toEqual(Object.keys(sampleLocalPresentation(100, avatar, {kind:'walk'}, {space:'campus'}, false)).sort());
+  expect(sampleLocalPresentation(100, avatar, {kind:'walk'}, {space:'campus'}, false).p).toEqual([8,3.4,12]);
+  // Standing up again (or a seat left over for a frame) samples the root.
+  avatar.state = 'idle'; expect(sampleLocalPresentation(100, avatar, {kind:'walk'}, {space:'campus'}, false, seat).p).toEqual([8,3.4,12]);
+});

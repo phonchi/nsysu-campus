@@ -22,6 +22,7 @@ INFO = ROOT / 'public/data/campus-info.json'
 CONTENT = POIS.with_name('content-final.json')
 MODELS = ROOT / 'public/models/landmarks'
 PREFIX = 'hamasen-poi-'
+CONSULATE = 'takow-british-consulate'
 # Exterior landings at the school gate, the foot of the temple/Wude approach,
 # the station plaza/ramp ends and the pedestrian side of the ferry terminal.
 LANDMARKS = {
@@ -41,18 +42,17 @@ LANDMARKS = {
     'former-sanwa-bank': (None, (826.4, 475.5)),
     'hamasen-trade-building': (None, (852.8, 492.7)),
     'shinhamacho-block': (None, (804.2, 673.1)),
-    # Far silhouettes outside the terrain: the approach is a viewpoint with a clear plan sightline, on
-    # the rail park's east side (warehouses, C13) and on the quay north of the ferry terminal (consulate).
+    # The two eastern silhouettes are visible from the rail park.
     'pier2-penglai-warehouses': (None, (969, 585)),
     'lrt-c13-penglai-pier2': (None, (964, 478)),
-    'takow-british-consulate': (None, (356, 700)),
+    'takow-british-consulate': ('hamasen-consulate-residence', (48.02, 859.68)),
 }
 # The ferry sign is on the southern half of the long street facade. The Xinbin sites use footprint
 # centroids from artifacts/v15/w1/landmark-coords.json, and the corner house for the old block.
-# A far landmark lies off the map sheet (x <= 1008, z <= 752), so its position is a marker 8 m inside
+# An eastern landmark lies off the map sheet (x <= 1008), so its position is a marker 8 m inside
 # the sheet edge on the side it lies. The two eastern markers are spread along that edge (z 450 and
 # 640) because the phone-sized campus overview has no room for both names any closer to the station
-# labels; the consulate's is where the line from the viewpoint meets the southern edge.
+# labels.
 # FAR_LABELS holds the real locations, which the scene label and the avatar's turn use.
 LANDMARK_SUBJECTS = {
     'gushan-ferry-pier': (365.07, 741.69),
@@ -61,7 +61,6 @@ LANDMARK_SUBJECTS = {
     'shinhamacho-block': (802.72, 669.86),
     'pier2-penglai-warehouses': (1000, 640),
     'lrt-c13-penglai-pier2': (1000, 450),
-    'takow-british-consulate': (267.32, 744),
 }
 # Further standing points, tried in order when a regenerated street network leaves the first one
 # on a carriageway or more than 25 m from a street node.
@@ -71,16 +70,11 @@ LANDMARK_FALLBACKS = {
     'shinhamacho-block': [(805.2, 671.4), (799.7, 674.7)],
     'pier2-penglai-warehouses': [(966, 585), (972, 585)],
     'lrt-c13-penglai-pier2': [(962, 476), (960, 476), (958, 474)],
-    'takow-british-consulate': [(356, 704), (356, 696)],
 }
-# Far landmarks: where the scene label floats (warehouse and C13 centroids and the hilltop residence,
-# from landmark-coords.json), its height above the ground the game reads there, and the distance at
-# which it shows (viewpoint distance plus a margin). The terrain clamps to its edge outside the grid,
-# so the consulate's height includes the schematic 30 m hill above the grid's last row.
+# Real centroids, label height and viewing distance for the two rail park silhouettes.
 FAR_LABELS = {
     'pier2-penglai-warehouses': ((1216.65, 657.65), 10, 300),
     'lrt-c13-penglai-pier2': ((1376.78, 668.22), 6, 480),
-    'takow-british-consulate': ((49.87, 851.9), 26, 380),
 }
 
 
@@ -95,6 +89,38 @@ def xz(node):
 
 def graph_text(graph):
     return json.dumps(graph, ensure_ascii=False, separators=(',', ':')) + '\n'
+
+
+def attach_consulate(graph, connected, terrain):
+    """Connect the veranda to the existing campus graph along the playable hill path."""
+    from hamasen_shaochuan import campus_approach
+
+    path = campus_approach()
+    nodes = graph['nodes']
+    first = min(connected, key=lambda n: math.dist(xz(nodes[n]), path[0]))
+    if math.dist(xz(nodes[first]), path[0]) > 1:
+        raise ValueError('Shaochuantou path does not meet the Lianhai Road graph.')
+    previous = first
+    # Read terrain along each run so the route and its collision sweep follow
+    # changes in grade between sparse OSM vertices.
+    def append(point):
+        nonlocal previous
+        n = len(nodes)
+        nodes.append({'id': n, 'p': point})
+        graph['edges'].append([previous, n, round(math.dist(nodes[previous]['p'], point), 2)])
+        graph['edgeKind'].append('footway')
+        previous = n
+
+    for a,b in zip(path,path[1:]):
+        steps = max(1, math.ceil(math.dist(a,b)/3))
+        for step in range(1, steps+1):
+            x,z = (round(t+(u-t)*step/steps, 2) for t,u in zip(a,b))
+            append([x, round(terrain.y(x,z), 2), z])
+    # Stair top and veranda have their own floor above the DTM.
+    append([47.49, 26.75, 860.75])
+    x,z = LANDMARKS[CONSULATE][1]
+    append([x, 26.75, z])
+    return previous
 
 
 def add_pois(graph):
@@ -167,33 +193,36 @@ def add_pois(graph):
             position = [front['x'], front['z']]
             far, label_height, label_distance = None, 4.5, None
             street = front['street']
-        for candidate in candidates:
-            x, z = (round(v, 2) for v in candidate)
-            point = Point(x, z)
-            if not usable.covers(point) or solid.covers(point) or lanes.covers(point) or water.covers(point):
-                continue
-            y = round(terrain.y(x, z), 2)
-            nearby = sorted((math.dist((x, z), pos), n, pos) for n, pos in street_nodes)
-            links = []
-            for distance, n, pos in nearby:
-                if distance > 25 or len(links) == 3:
-                    break
-                if abs(y - nodes[n]['p'][1]) > max(.7, distance * .37):
-                    continue
-                path = LineString([(x, z), pos])
-                if distance > .02 and (solid.intersects(path) or water.intersects(path)):
-                    continue
-                links.append((distance, n))
-            if links:
-                break
+        if key == CONSULATE:
+            n = attach_consulate(graph, connected, terrain)
         else:
-            raise ValueError(f'{key}: no clear outdoor approach near {position} ({entrance if key in LANDMARKS else approaches.get(key)})')
-        n = links[0][1] if links[0][0] <= .02 else len(nodes)
-        if n == len(nodes):
-            nodes.append({'id': n, 'p': [x, y, z]})
-            for _, other in links:
-                edges.append([n, other, round(math.dist(nodes[n]['p'], nodes[other]['p']), 2)])
-                kinds.append('anchor-link')
+            for candidate in candidates:
+                x, z = (round(v, 2) for v in candidate)
+                point = Point(x, z)
+                if not usable.covers(point) or solid.covers(point) or lanes.covers(point) or water.covers(point):
+                    continue
+                y = round(terrain.y(x, z), 2)
+                nearby = sorted((math.dist((x, z), pos), n, pos) for n, pos in street_nodes)
+                links = []
+                for distance, n, pos in nearby:
+                    if distance > 25 or len(links) == 3:
+                        break
+                    if abs(y - nodes[n]['p'][1]) > max(.7, distance * .37):
+                        continue
+                    path = LineString([(x, z), pos])
+                    if distance > .02 and (solid.intersects(path) or water.intersects(path)):
+                        continue
+                    links.append((distance, n))
+                if links:
+                    break
+            else:
+                raise ValueError(f'{key}: no clear outdoor approach near {position} ({entrance if key in LANDMARKS else approaches.get(key)})')
+            n = links[0][1] if links[0][0] <= .02 else len(nodes)
+            if n == len(nodes):
+                nodes.append({'id': n, 'p': [x, y, z]})
+                for _, other in links:
+                    edges.append([n, other, round(math.dist(nodes[n]['p'], nodes[other]['p']), 2)])
+                    kinds.append('anchor-link')
         anchors[pid] = {'node': n, 'label': card['name'], 'source': str(POIS.relative_to(ROOT))}
         result[pid] = {**card, 'poi': {'position': position, 'approach': nodes[n]['p'], 'labelHeight': label_height,
                                       'street': street, 'buildingIds': hosts}}

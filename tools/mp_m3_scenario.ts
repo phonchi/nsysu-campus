@@ -22,15 +22,17 @@ export const M3_STAGES: ReplayStage[] = [
   { name: 'sail offshore', epoch: 4, cut: true, pose: outdoors([-859, -0.48, 105], 'sit', 'sail') },
   // Protocol v4: 濱海一路 in front of the ferry hall, south of PLAY_BOUNDS (z > 744; world/ferry-front.ts).
   { name: 'walk ferry front', epoch: 5, cut: true, pose: outdoors([445, -0.34, 750], 'walk') },
-  { name: 'board at gate-in', epoch: 6, cut: true, pose: outdoors([-81.83, -0.097, 592.07]) },
-  { name: 'ride campus-bus', epoch: 7, carrier: 'bus', destination: 'admin-up' },
-  { name: 'alight blocked', epoch: 7, carrier: 'bus', destination: 'admin-up', blocked: true },
-  { name: 'alight admin-up', epoch: 8, pose: outdoors([-56.46, -0.14, 147.84]) },
-  { name: 'approach SC-lift-1', epoch: 9, cut: true, pose: liftLanding('SC-1F', 0.08) },
-  { name: 'ride SC-lift-1', epoch: 10, carrier: 'lift', destination: 'SC-2F' },
-  { name: 'leave lift on SC-2F', epoch: 11, pose: liftLanding('SC-2F', 3.78) },
-  { name: 'walk to fitness-portal-gym', epoch: 12, cut: true, pose: outdoors([-29.8, -0.172, 161.34]) },
-  { name: 'enter fitness-center-1', epoch: 13, pose: {
+  // Protocol v5: the ground-floor arcade of the consular residence above 哨船頭.
+  { name: 'walk Shaochuan arcade', epoch: 6, cut: true, pose: outdoors([48.02, 26.75, 859.68], 'walk') },
+  { name: 'board at gate-in', epoch: 7, cut: true, pose: outdoors([-81.83, -0.097, 592.07]) },
+  { name: 'ride campus-bus', epoch: 8, carrier: 'bus', destination: 'admin-up' },
+  { name: 'alight blocked', epoch: 8, carrier: 'bus', destination: 'admin-up', blocked: true },
+  { name: 'alight admin-up', epoch: 9, pose: outdoors([-56.46, -0.14, 147.84]) },
+  { name: 'approach SC-lift-1', epoch: 10, cut: true, pose: liftLanding('SC-1F', 0.08) },
+  { name: 'ride SC-lift-1', epoch: 11, carrier: 'lift', destination: 'SC-2F' },
+  { name: 'leave lift on SC-2F', epoch: 12, pose: liftLanding('SC-2F', 3.78) },
+  { name: 'walk to fitness-portal-gym', epoch: 13, cut: true, pose: outdoors([-29.8, -0.172, 161.34]) },
+  { name: 'enter fitness-center-1', epoch: 14, pose: {
     ...outdoors([-23.8, -30, 193.14]), space: 'fitness-center-1',
   } },
 ];

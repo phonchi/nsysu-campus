@@ -1,7 +1,7 @@
 import { beforeAll, afterAll, expect, it } from 'vitest';
 import fs from 'node:fs';
 import * as T from 'three';
-import { planScienceInterior, footprintFits, blocksProtected, itemBounds, isDecoratedOffice, type InteriorLayout } from '../src/world/science-interiors';
+import { planScienceInterior, footprintFits, blocksProtected, itemBounds, isDecoratedOffice, SCIENCE_SHOP_ROOMS, type InteriorLayout } from '../src/world/science-interiors';
 import { effectiveRooms } from '../src/walk-world';
 import { furnishScienceItem } from '../src/world/science-interior-models';
 import type { WalkBuilding, CampusStructure } from '../src/walk-types';
@@ -25,7 +25,7 @@ it('furnishes named SC rooms deterministically and protects actual door cores',(
    expect(item.y+item.h,item.id).toBeLessThanOrEqual(3.2);
   }
  }
- expect(layouts.filter(l=>!l.code).every(l=>l.items.length===0)).toBe(true);
+ expect(layouts.filter(l=>!l.code&&!SCIENCE_SHOP_ROOMS[l.roomId]).every(l=>l.items.length===0)).toBe(true);
  const office=named.find(l=>l.code==='SC2002-4')!;
  for(const kind of ['sofa-back','computer','chair','bookcase','coffee-table','tv','wall-panel','rug','plant','wall-art','desk-accessories','shelf-plant','plush-cat'])expect(office.items.filter(i=>i.kind===kind).length,kind).toBe(1);
  expect(office.items.filter(i=>i.kind==='sofa-wing').length).toBe(2);
@@ -111,12 +111,13 @@ it('keeps a continuous 1.1 m clear route through the upgraded lounge into the wo
  for(const point of points.slice(0,-1).reverse())expect(travel(point),'return room passage').toBe(true);
 });
 it('uses 教室 for unnamed SC rooms while preserving unique destination and door IDs',()=>{
- const unnamed=new Set(layouts.filter(l=>!l.code).map(l=>l.roomId));
+ const unnamed=new Set(layouts.filter(l=>!l.code&&!SCIENCE_SHOP_ROOMS[l.roomId]).map(l=>l.roomId));
  const destinations=world.destinations.filter(d=>d.buildingId==='SC'&&d.roomId&&unnamed.has(d.roomId));
  expect(destinations.length).toBeGreaterThan(1);expect(new Set(destinations.map(d=>d.id)).size).toBe(destinations.length);
  for(const d of destinations){expect(d.label).toBe('教室');expect(d.displayName).toBeUndefined();}
  for(const d of world.doors.filter(d=>d.buildingId==='SC'))expect(d.label).not.toMatch(/未編號|候選|圖面未標|undefined/);
  for(const code of ['SC2001','SC2002-4','SC2004','SC4010','SC4009'])expect(world.destinations.filter(d=>d.label===code).length).toBe(1);
+ const shop=world.destinations.find(d=>d.roomId==='SC-B1-region-009')!;expect(shop.label).toBe('翠理商行（理百）');expect(shop.aliases).toContain('福利社');
 });
 it('v12 split rooms: eight sub-rooms replace SC2005, SC2003 and SC1011, each with one destination and a centred 1.0 m door',()=>{
  const children:Record<string,string[]>={SC2005:['SC2005-1','SC2005-2'],SC2003:['SC2003-1','SC2003-2','SC2003-3'],SC1011:['SC1011-1','SC1011-2','SC1011-3']};
@@ -176,4 +177,19 @@ it('keeps the local extension roof solid and all three translated office doors',
   expect(world.destinations.some(d=>d.roomId===room.id)).toBe(true);
  }
  expect(layouts.find(l=>l.code==='SC2001')!.seats).toBe(76);
+});
+
+it('furnishes the B1 campus shop (翠理商行, 示意) beside the central stair with coolers, gondolas and a till',()=>{
+ const shop=layouts.find(l=>l.roomId==='SC-B1-region-009')!;
+ expect(shop.use).toBe('campus-shop');
+ const count=(kind:string)=>shop.items.filter(i=>i.kind===kind).length;
+ expect(count('fridge')).toBeGreaterThanOrEqual(3);expect(count('shop-shelf')).toBeGreaterThanOrEqual(3);expect(count('counter')).toBe(1);
+ for(const item of shop.items){
+  expect(footprintFits(item,shop.polygon),item.id).toBe(true);
+  if(item.solid)expect(blocksProtected(item,shop.protected),item.id).toBe(false);
+ }
+ const g=new T.Group();for(const item of shop.items)furnishScienceItem(item,g);
+ let meshes=0;g.traverse(o=>{if(o instanceof T.Mesh)meshes++;});
+ // About one furnished classroom's worth of meshes, only drawn while B1 is shown.
+ expect(meshes).toBeLessThanOrEqual(260);
 });

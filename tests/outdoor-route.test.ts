@@ -70,7 +70,10 @@ describe('Hamasen–campus routes on the baked surfaces', () => {
     return Math.abs(p.z - z) < 3.3 && p.y > -1 && p.y < 2;
   };
 
-  it.each(routes.anchorIds.filter(id => id.startsWith('hamasen-poi-')))('uses the tunnel both ways for %s', id => {
+  // v17: the consulate's arrival point is its hilltop veranda (y 26.75), reached from the campus gate along 蓮海路 and
+  // the hillside paths, as in reality — no tunnel needed. It has its own route test below.
+  const CONSULATE = 'hamasen-poi-takow-british-consulate';
+  it.each(routes.anchorIds.filter(id => id.startsWith('hamasen-poi-') && id !== CONSULATE))('uses the tunnel both ways for %s', id => {
     const street = routes.anchor(id)!;
     for (const campusId of ['gate', 'admin', 'YH']) {
       const campus = routes.anchor(campusId)!;
@@ -80,6 +83,21 @@ describe('Hamasen–campus routes on the baked surfaces', () => {
         expect(path.some((p, i) => i > 0 && insideBore(path[i - 1], p)), label).toBe(true);
         expect(Math.max(...path.map(p => p.y)), label).toBeLessThan(15);
         expect(path.at(-1)!.distanceTo(to), label).toBeLessThan(.5);
+      }
+    }
+  });
+
+  it('reaches the consulate veranda from the campus gate and from the ferry, both ways, without the tunnel from the gate', () => {
+    const veranda = routes.anchor(CONSULATE)!;
+    expect(veranda.y).toBeGreaterThan(20);
+    for (const id of ['gate', 'hamasen-poi-gushan-ferry-pier']) {
+      const other = routes.anchor(id);
+      expect(other, id).toBeDefined();
+      for (const [direction, from, to] of [['return', veranda, other!], ['outbound', other!, veranda]] as const) {
+        const path = planRoute(from, to, nav, routes);
+        const label = `${id} ${direction}`;
+        expect(path.at(-1)!.distanceTo(to), label).toBeLessThan(.5);
+        if (id === 'gate') expect(path.some((p, i) => i > 0 && insideBore(path[i - 1], p)), label).toBe(false);
       }
     }
   });

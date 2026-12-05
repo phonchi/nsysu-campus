@@ -3,7 +3,8 @@ import {soleSide,solveLimb} from '../walk/ride-rig';
 import type {SupportAt} from '../walk/obstacles';
 export interface SeatSpec {
  foot:[number,number];y?:number;yaw:number;pose:'chair';surfaceHeight:number;approachRadius:number;
- prop:{kind:'bench';offset:[number,number,number];yaw:number;scale?:number};
+ /** Authored seats spawn their own bench. Free seats (existing benches, chairs, lecture seats) leave it out. */
+ prop?:{kind:'bench';offset:[number,number,number];yaw:number;scale?:number};
 }
 export interface Seat {id:string;spec:SeatSpec;foot:T.Vector3}
 export interface SeatView {eyeHeight:number;pivotHeight:number;offsetX:number;offsetZ:number}
@@ -11,16 +12,28 @@ export interface SeatView {eyeHeight:number;pivotHeight:number;offsetX:number;of
 export class SeatRegistry {
  enabled=true;
  private owners=new Map<string,string>();
+ /** Seats added at run time (v17 amenities). Kept out of `specs`, which lists the authored seats that spawn a bench. */
+ private extra=new Map<string,SeatSpec>();
  constructor(readonly specs:Record<string,SeatSpec>,private support:SupportAt,private terrain:(x:number,z:number)=>number){}
- get(id:string):Seat|undefined{const spec=this.specs[id];if(!spec)return;const [x,z]=spec.foot,reference=spec.y??this.terrain(x,z),y=spec.y??this.support(x,z,reference);return y===undefined?undefined:{id,spec,foot:new T.Vector3(x,y,z)};}
- claim(id:string,owner:string){if(!this.enabled)return false;const who=this.owners.get(id);if(who&&who!==owner)return false;if(!this.get(id))return false;this.owners.set(id,owner);return true;}
+ add(id:string,spec:SeatSpec){if(this.specs[id])return false;this.extra.set(id,spec);return true;}
+ remove(id:string){if(this.extra.delete(id))this.owners.delete(id);}
+ /** `enabled` waits for the bench models of the authored seats; seats without a prop of their own do not. */
+ private open(id:string){return this.enabled||this.extra.has(id);}
+ get(id:string):Seat|undefined{const spec=this.specs[id]??this.extra.get(id);if(!spec)return;const [x,z]=spec.foot,reference=spec.y??this.terrain(x,z),y=spec.y??this.support(x,z,reference);return y===undefined?undefined:{id,spec,foot:new T.Vector3(x,y,z)};}
+ claim(id:string,owner:string){if(!this.open(id))return false;const who=this.owners.get(id);if(who&&who!==owner)return false;if(!this.get(id))return false;this.owners.set(id,owner);return true;}
  release(id:string,owner:string){if(this.owners.get(id)===owner)this.owners.delete(id);}
- available(id:string,owner:string){return this.enabled&&(!this.owners.has(id)||this.owners.get(id)===owner);}
+ available(id:string,owner:string){return this.open(id)&&(!this.owners.has(id)||this.owners.get(id)===owner);}
 }
 export function withinSeatApproach(seat:Seat,foot:T.Vector3){return Math.hypot(foot.x-seat.foot.x,foot.z-seat.foot.z)<=seat.spec.approachRadius&&Math.abs(foot.y-seat.foot.y)<.2;}
 export function seatApproach(seat:Seat){return seat.foot.clone().add(new T.Vector3(-Math.sin(seat.spec.yaw)*.48,0,-Math.cos(seat.spec.yaw)*.48));}
 // Fable's zero offsets are provisional. Once written into the data, the explicit offset wins.
-export function calibratedBenchOffset(spec:SeatSpec):T.Vector3{return new T.Vector3(...(spec.prop.offset.every(v=>v===0)?[0,0,.22]:spec.prop.offset));}
+export function calibratedBenchOffset(spec:SeatSpec):T.Vector3{const offset=spec.prop?.offset;return new T.Vector3(...(!offset||offset.every(v=>v===0)?[0,0,.22]:offset));}
+/** Where someone sits on a bench that already stands in the world: the inverse of the bench placement in
+ * `addSeatProps`. `front` is the yaw of the bench's open side (glTF +Z, i.e. PropSpot.ry). */
+export function benchSeatSpec(x:number,z:number,front:number,options:{surfaceHeight?:number;approachRadius?:number;depth?:number;y?:number}={}):SeatSpec{
+ const depth=options.depth??.22;
+ return {foot:[x+Math.sin(front)*depth,z+Math.cos(front)*depth],y:options.y,yaw:Math.atan2(-Math.sin(front),-Math.cos(front)),pose:'chair',surfaceHeight:options.surfaceHeight??.475,approachRadius:options.approachRadius??1.1};
+}
 const pos=(o:T.Object3D)=>o.getWorldPosition(new T.Vector3());
 const setWorld=(o:T.Object3D,p:T.Vector3)=>{o.position.copy(o.parent?o.parent.worldToLocal(p.clone()):p);o.updateWorldMatrix(false,true);};
 /** Contact correction applied after Sit sampling, restored before the next mixer tick.

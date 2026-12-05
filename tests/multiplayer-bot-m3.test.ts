@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { Vector3 } from 'three';
 import type { BusData } from '../src/walk/bus-types';
 import { BusService, BUS_RIDE_SECONDS } from '../src/walk/bus-call';
 import { inside } from '../src/walk/v12-geometry';
@@ -7,6 +8,8 @@ import type { CampusStructure } from '../src/walk-types';
 import { M3_STAGES } from '../tools/mp_m3_scenario';
 import { PLAY_BOUNDS } from '../src/world/bounds';
 import { FERRY_FRONT_POCKET } from '../src/world/ferry-front';
+import { landmarkTransforms, type Box, type Placement } from '../src/world/landmarks';
+import { loadTerrain } from './terrain-fixture';
 
 const data = <T>(file: string): T =>
   JSON.parse(readFileSync(new URL('../public/data/' + file, import.meta.url), 'utf8'));
@@ -52,6 +55,25 @@ describe('M3 bot trajectory against campus data', () => {
     const [x,,z] = pose('walk ferry front').p;
     expect(z).toBeGreaterThan(PLAY_BOUNDS[3]);
     expect(inside([x,z], FERRY_FRONT_POCKET)).toBe(true);
+  });
+
+  it('walks the front arcade above 哨船頭 between the ferry and the bus stop', () => {
+    const index = M3_STAGES.findIndex(stage => stage.name === 'walk ferry front');
+    expect(M3_STAGES.slice(index + 1, index + 3)).toMatchObject([
+      { name: 'walk Shaochuan arcade', epoch: 6, cut: true, pose: {mode: 'walk', space: 'campus'} },
+      { name: 'board at gate-in', epoch: 7 },
+    ]);
+    const id = 'hamasen-consulate-residence';
+    const placement = JSON.parse(readFileSync('public/models/landmarks/placements.json', 'utf8'))[id] as Placement;
+    const { boxes } = JSON.parse(readFileSync(`public/models/landmarks/${id}.collision.json`, 'utf8')) as { boxes: (Box & {tag?: string})[] };
+    const floor = boxes.find(box => box.tag === 'veranda-front' && box.walkable)!;
+    const terrain = loadTerrain();
+    const [matrix] = landmarkTransforms(id, placement, (x, z) => terrain.heightAt(x, z));
+    const local = new Vector3(...pose('walk Shaochuan arcade').p).applyMatrix4(matrix.invert())
+      .sub(new Vector3(...floor.center)).applyAxisAngle(new Vector3(0, 1, 0), -floor.yaw);
+    expect(Math.abs(local.x)).toBeLessThan(floor.size[0] / 2);
+    expect(Math.abs(local.z)).toBeLessThan(floor.size[2] / 2);
+    expect(local.y).toBeCloseTo(floor.size[1] / 2, 1);
   });
 
   it('replays an authored trip that stays onboard at a blocked exit and safely alights at the destination', () => {

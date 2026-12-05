@@ -56,8 +56,8 @@ STOP_POINTS = {'hamasen-orange-stop': 2835097772, 'hamasen-campus-stop': 2470169
 RAIL_PARK_POINT = 11598582446
 RAIL_KINDS = {'disused', 'rail', 'light_rail'}
 PLATFORM_WAYS = {435657348, 1056803932, 1247688196}
-# The footprint IDs replaced by the eight authored landmark models (landmarks.ts).
-MODEL_WAYS = {203315651, 203577798, 310010753, 1388408941, 203342621, 205060865} | set(EXIT_WAYS) | PLATFORM_WAYS
+# The footprint IDs replaced by the authored landmark models (landmarks.ts).
+MODEL_WAYS = {203315651, 203577798, 310010753, 1388408941, 203342621, 205060865, 205060859, 263949136} | set(EXIT_WAYS) | PLATFORM_WAYS
 STREET_WIDTHS = {'tertiary': 8, 'residential': 6.5, 'unclassified': 6, 'living_street': 5, 'service': 4.5,
                  'footway': 2.4, 'pedestrian': 4, 'path': 2, 'steps': 2.4, 'cycleway': 2.4}
 VEHICLE_KINDS = {'tertiary', 'residential', 'unclassified', 'living_street', 'service'}

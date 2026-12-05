@@ -5,6 +5,8 @@ import { mergeStatic } from './render/batch';
 import type { WalkWorld, WorldFloor } from './walk-world';
 import { CAMPUS_GROUND, drape } from './walk-world';
 import { GROUND_Y, PLAY_BOUNDS, inPolygon, type Terrain } from './world/terrain';
+import { mappedOsmWays } from './world/shaochuan-ground';
+import { SHAOCHUAN_GROUND, SHAOCHUAN_POCKET, SHAOCHUAN_ROADS } from './world/shaochuan';
 import { buildRoadLayers, buildCrosswalkGeometry, roadRibbon } from './world/road-surface';
 import type { CampusStructure, ContextRoad, Point2 } from './walk-types';
 import { carriagewayLine, corridorOf, kerbOffset } from './world/hamasen-corridor';
@@ -197,13 +199,24 @@ export function decorateCampus(world:WalkWorld,structure:CampusStructure,terrain
   const townMats={base:new T.MeshStandardMaterial({map:roadTexture(false,false,'#535654'),roughness:.94}),
    main:new T.MeshStandardMaterial({map:roadTexture(true,true,'#535654'),roughness:.94}),
    side:new T.MeshStandardMaterial({map:roadTexture(false,true,'#535654'),roughness:.94})};
-  const roadById=new Map(roads.map(road=>[road.id,road]));
+  const existing=mappedOsmWays(roads);
+  const extended=new Map<string,[number,number,number,number]>();
+  const pocketRoads=SHAOCHUAN_ROADS.map(road=>{
+   const known=existing.get(road.id);
+   const [left,top,right,bottom]=SHAOCHUAN_GROUND;
+   extended.set(road.id,[left,known?bz1:top,right,bottom]);
+   return known?{...road,width:known.width}:road;
+  });
+  const pavedRoads=[...roads,...pocketRoads];
+  const inPocket=(x:number,z:number)=>SHAOCHUAN_POCKET.some(rings=>inPolygon([x,z],rings[0])&&!rings.some((ring,i)=>i>0&&inPolygon([x,z],ring)));
+  const roadById=new Map(pavedRoads.map(road=>[road.id,road]));
   const batches=new Map<string,T.Group>();
   const extent=city?.ferryVisualGround ? Math.max(...city.ferryVisualGround.map(p=>p[1])) : bz1;
-  for(const layer of buildRoadLayers(roads,terrain,[bx0,bz0,bx1,bz1],roadExclusions,extent)){
+  for(const layer of buildRoadLayers(pavedRoads,terrain,[bx0,bz0,bx1,bz1],roadExclusions,extent,{bounds:extended,accept:inPocket})){
    const road=roadById.get(layer.id)!;
    const town=road.district==='hamasen';
-   const key=town ? '哈瑪星' : '校園與港區';
+   const centre=layer.base.boundingSphere!.center;
+   const key=extended.has(road.id) ? `哨船頭 ${Math.floor(centre.x/64)},${Math.floor(centre.z/64)}` : town ? '哈瑪星' : '校園與港區';
    let batch=batches.get(key);
    if(!batch){batch=new T.Group();batch.name='Campus roads · '+key;batches.set(key,batch);roadGroup.add(batch);}
    const materials=town?townMats:{base:asphalt,main:roadMats.main,side:roadMats.side};
@@ -216,8 +229,13 @@ export function decorateCampus(world:WalkWorld,structure:CampusStructure,terrain
     marking.name='Road markings '+layer.id;marking.receiveShadow=true;batch.add(marking);
    }
   }
-  for(const batch of batches.values()){
+  for(const [key,batch] of batches){
    mergeStatic(batch);
+   if(key.startsWith('哨船頭')){
+    const sphere=new T.Box3().setFromObject(batch).getBoundingSphere(new T.Sphere());
+    const lod=new T.LOD();lod.position.copy(sphere.center);roadGroup.add(lod);
+    batch.position.copy(sphere.center).negate();lod.addLevel(batch,0);lod.addLevel(new T.Group(),sphere.radius+145);
+   }
    for(const mesh of batch.children)mesh.userData.keepSeparate=true;
   }
  }else for(const r of roads){const pts=r.points;if(pts.length<2)continue;const geo=roadRibbon(pts,r.width);geo.translate(0,.006,0);roadGroup.add(new T.Mesh(geo,footKinds.includes(r.kind)?roadMats.foot:roadMats.main));}
@@ -323,6 +341,8 @@ hillCrowns.forEach((p,i)=>tint(instances(art,crownGeo,crownMats[i],p,'Hill tree 
  const haloGeo=new T.CircleGeometry(1,20);haloGeo.rotateX(-Math.PI/2);
  instances(art,haloGeo,halo,lampPole.map(p=>piece(p.position.x,-.02,p.position.z,1.8,1,1.8)),'Lamp glow pools',false);
  art.userData.treeSpots=sourceSpots.filter((_,i)=>spots.includes(worldSpots[i])).map(t=>[t.x,t.y,t.z]);art.userData.rackSpots=racks.filter((_,i)=>i%5===2).map(p=>[p.position.x,p.position.z]);
+ // Entrance benches that were really built: board centre (x,z); the back is on -Z, so the open side faces +Z.
+ art.userData.benchSpots=benches.filter((_,i)=>i%2===0).map(p=>[p.position.x,p.position.z]);
  art.userData.groundAt=(x:number,z:number)=>terrain?terrain.heightAt(x,z):GROUND_Y;
  instances(art,box,solid('#b07d4f',.75),benches,'Benches');instances(art,box,solid('#5d6b70',.45,{metalness:.4}),racks,'Bike racks');instances(art,box,solid('#2f6e5a',.7),bins,'Bins');
  const lmCaps:Piece[]=[];

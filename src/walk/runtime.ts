@@ -8,6 +8,12 @@ import { searchDestinations, isRestroomSearch } from './search';
 import { LiftPassenger, insideLift, liftDoorOccupied, liftObstacles, syncLift } from './lift-world';
 import type { WorldLift } from '../walk-world';
 import {seatApproach,withinSeatApproach,type Seat} from '../world/seats';
+import {Amenities,LifeLog} from './amenities';
+import {propPoints,entranceBenchPoints,storySeatPoints,interiorPoints,roomChairPoints,diningPoints,libraryDeskPoints,LIFE_ENTRIES,type RoomChair} from './amenity-points';
+import {createAmenityScreen,lifePanelHtml} from './amenity-ui';
+import {EateryInteriors,EATERY_SEAT_ENTRY,eateryOrderEntry} from './eatery-interiors';
+import {parseEateries,eateryCollision,disposeEateryShared,type EaterySpec} from '../world/eatery-rooms';
+import type {InteriorLayout} from '../world/science-interiors';
 import {dialogueLinks,journalLinks} from '../story/content-links';
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -254,6 +260,9 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   let spotField: QuestSpotField | undefined;
   let rhythm:RhythmPerformance|undefined,rhythmOwner:string|undefined,movementRequested=false,playerMoved=false;
   let campusEvents: CampusEventEngine | undefined, eventStorage: EventCompletionStorage | undefined, eventCommitted: ReturnType<CampusEventEngine['snapshot']> | undefined, miniGameActive=false;
+  let amenities: Amenities | undefined, stopLifeSync: (() => void) | undefined;
+  // v17 W4 餐廳室內: schematic rooms under the hill; `eateries.active` is derived from the player's position.
+  let eateries: EateryInteriors | undefined, eaterySpecs: EaterySpec[] = [];
   let quests: (QuestEngine & QuestPresentationEngine) | undefined, notebook: JournalView | undefined, npcDefinitions: NpcData | undefined, storageNotice = '';
   let refreshNotebook = () => {};
   const pocket = document.createElement('button'); pocket.className = 'quest-pocket'; pocket.hidden = true; host.append(pocket);
@@ -361,6 +370,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     if(v12Data.bus){const prepared=prepareBusRoutes(v12Data.bus.routes,(x,z)=>terrain.heightAt(x,z));v12Data.bus.routes=prepared.routes;for(const stop of v12Data.bus.stops)stop.berth.position[1]=terrain.heightAt(stop.berth.position[0],stop.berth.position[2]);console.info('v12 bus surface diagnostics',prepared.diagnostics);}
     campusData = buildings; structure = { ...s, context: { ...s.context, landmarks: s.context.landmarks.filter(l => !replacedOsm.has(l.id)) } };
     campusInfo = await loadJson<CampusInfo>('data/campus-info.json', '校園資訊').catch(() => undefined);
+    eaterySpecs = await loadJson<unknown>('data/interiors/eateries.json', '餐廳室內').then(parseEateries).catch(e => { console.warn('eateries', e); return []; });
     for (const b of campusData) for (const f of b.floors) f.access = access.floors[f.id];
     world = buildWalkWorld(campusData, structure, terrain);
     const sports=buildV12Surfaces(terrain,v12Data);world.display.add(sports.display);world.collision.add(sports.collision);
@@ -396,6 +406,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     // Outline only building shells and landmark extrusions; never trees, props, ground or interiors.
     world.display.traverse(o => { if (/^Campus LOD |^Campus exterior /.test(o.name)) buildingHulls.push(...addOutlines(o, 'building')); });
     physics = new RapierController(world.collision);
+    if (eaterySpecs.length) physics.addStatic(eateryCollision(eaterySpecs)); // collision only: a room is displayed while the player is inside
     const obstacles = (world.display.userData.obstacles ?? []) as Obstacle[];
     physics.addObstacles(obstacles); obstacleField.add(obstacles);
     for(const lift of world.lifts)syncLift(lift);physics.setLiftObstacles(liftObstacles(world.lifts));
@@ -597,7 +608,11 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     clear: (a: T.Vector3, b: T.Vector3) => physics.sweep(a.clone().add(new T.Vector3(0, .2, 0)), b.clone().add(new T.Vector3(0, .2, 0)), .04) >= a.distanceTo(b) - .02,
   };
   /** Auto-walk along the outdoor path network to a named anchor (non-walkable landmarks, story places). */
+  /** Guiding starts outdoors. Every entry (search, map 「前往」, cards, G) asks this first and, inside a shop, leaves
+   * the route, `autoPath` and `navIntent` as they are. */
+  function inShop() { if (!eateries?.active) return false; if (menuOpen()) setMenu(false); say('先離開店內，再開始帶路。', 3000); return true; } // the menu would cover the hint
   function walkOutdoor(anchor: string) {
+    if (inShop()) return;
     anchor = ({AD:'admin',IL:'library',GATE:'gate',TUNNEL:'tunnel-west'} as Record<string,string>)[anchor] ?? anchor;
     if(!routesValidated) { say('場景碰撞與步道仍在準備，請稍候再開始帶路。');return; }
     routes?.avoid.splice(0);
@@ -615,6 +630,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   }
   function goTo(destination: WalkDestination) {
     if(passenger.carried||v12?.ownsMotion)return;gestures.close();
+    if(eateries?.active){say('先離開店內，再開始帶路。',3000);return;}
     routes?.avoid.splice(0);
     get('.walk-results').hidden = true; get<HTMLInputElement>('.walk-search input').blur(); clearAuto();
     if (!routesValidated) { say('場景碰撞與步道仍在準備，請稍候再開始帶路。'); return; }
@@ -665,9 +681,13 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   let selectedInteraction: string | undefined;
   let shownInteractions: Candidate[] = [];
   function interactionCandidates(): Candidate[] {
-    if (passenger.carried || gestures.open || eventPose.sitting || rhythm || notebook?.open || menuOpen() || overview || !walking || photo.active || quiz?.open || director?.blocking || guide.open) return [];
+    if (passenger.carried || gestures.open || (eventPose.sitting && !amenities?.freeSitting) || rhythm || notebook?.open || menuOpen() || overview || !walking || photo.active || quiz?.open || director?.blocking || guide.open) return [];
     const p=physics.position, out:Candidate[]=[];
     const add=(id:string,label:string,priority:number,point:T.Vector3|undefined,run:()=>void,targetId=id,actionId=id)=>{if(point)out.push({id,targetId,actionId,targetLabel:targetId.startsWith('npc:')?npcs?.displayName(targetId.slice(4)):undefined,label,priority,point:point.clone(),distance:p.distanceTo(point),run});};
+    // v17 free seat: only its own rows (站起來、看書、下一頁) while seated.
+    if(eventPose.sitting){for(const a of amenities?.seatedCandidates()??[])add(a.id,a.label,a.priority,a.point,a.run,a.targetId,a.actionId);return orderInteractions(out);}
+    // v17 W4: inside an eatery only its own rows, like the fitness room. The room lies under unrelated ground.
+    if(eateries?.active){for(const a of eateries.roomActions(p))add(a.id,a.label,a.priority,a.point,a.run);for(const a of amenities?.candidates(p)??[])add(a.id,a.label,a.priority,a.point,a.run,a.targetId,a.actionId);return orderInteractions(out);}
     for(const a of v12?.actions(p)??[])add(a.id,a.label,a.priority??85,a.point,a.run);
     if(v12?.ownsMotion||v12?.fitness.portal||v12?.waterEvents?.blocking)return orderInteractions(out);
     const focused=quests?.progress.tracked;
@@ -699,6 +719,8 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     }
     const nearbyLandmark=campusUi?.nearbyLandmark(p);
     if(nearbyLandmark) add(`landmark:${nearbyLandmark.id}`,`${nearbyLandmark.name}資訊`,40,nearbyLandmark.position,()=>{campusUi?.openCard(nearbyLandmark.id);faceCardSubject(nearbyLandmark.id,true);});
+    for(const a of amenities?.candidates(p)??[])add(a.id,a.label,a.priority,a.point,a.run,a.targetId,a.actionId);
+    if(!bike.riding&&!campusEvents?.activity&&!eventQueue.busy&&!rhythm&&!chase.active)for(const a of eateries?.doorActions(p)??[])add(a.id,a.label,a.priority,a.point,a.run);
     if(campusUi?.nearStory) { const story=campusUi.nearStory; add('history','校園故事',45,p,()=>{if(campusUi.nearStory?.id===story.id)campusUi.interact(p);},`history:${story.id}`,'read'); }
     return orderInteractions(out);
   }
@@ -721,7 +743,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     routeEventE(!!rhythm,()=>clapRhythm(eventTimestamp),interactNormally);
   }
   function interactNormally() {
-    if(eventPose.sitting)return;
+    if(eventPose.sitting&&!amenities?.freeSitting)return;
     if(director?.blocking) { director.press(); return; }
     const candidate=shownInteractions.find(c=>c.id===selectedInteraction);
     if(candidate) executeInteraction(candidate);
@@ -745,6 +767,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     menu.querySelectorAll<HTMLElement>('[data-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
     menu.querySelectorAll<HTMLElement>('[data-pane]').forEach(p => { p.hidden = p.dataset.pane !== tab; });
     if (tab === 'album') renderAlbum();
+    if (tab === 'life') get('[data-pane=life]').innerHTML = amenities ? lifePanelHtml(amenities) : '';
     if (tab === 'map') renderMap();
   }
   let renderAlbum = () => {};
@@ -860,7 +883,8 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   const photo = new PhotoMode({
     host, camera, canvas: renderer.domElement,
     sweep: (a, b, r) => physics.sweep(a, b, r),
-    ground: (x, z) => terrainRef ? terrainRef.heightAt(x, z) : -.055,
+    // Inside a shop the floor is the room's: the hill above it would lift the camera into the ceiling.
+    ground: (x, z) => eateries?.floor ?? (terrainRef ? terrainRef.heightAt(x, z) : -.055),
     setSky: p => { sky.set(p); get('[data-action=sky]').textContent = `${PRESET_LABEL[p]} N`; },
     sky: () => sky.preset, cue: id => sound.cue(id),
     saved: () => campus.count('photo.saved'),
@@ -897,7 +921,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     say, cue: id => sound.cue(id),
   });
   function toggleBike() {
-    if(v12?.ownsMotion||v12?.fitness.portal)return;
+    if(v12?.ownsMotion||v12?.fitness.portal||eateries?.active)return;
     if (!bike.riding && !avatar.rideReady) { say('腳踏車與人物姿勢仍在準備，請稍候。', 2500); return; }
     bike.toggle(physics.position);
     if(bike.riding && (eventPose.requested || rhythm))cancelCampusActivity();
@@ -1013,7 +1037,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   })}).matches;
   const normQuery=(s:string)=>s.normalize('NFKC').toUpperCase().replace(/\s/g,'').replace(/露易莎/g,'路易莎').replace(/山海婁/g,'山海樓');
   const placeMatches=(term:string)=>(routes?.anchorIds ?? []).filter(id => normQuery(routes!.label(id)).includes(term)).slice(0, 8);
-  searchInput.addEventListener('keydown',e=>{if(e.key!=='Enter')return;e.preventDefault();navIntent=undefined;const term=normQuery(searchInput.value);const first=searchMatches(term)[0];const firstPlace=placeMatches(term)[0];lastSearch=undefined;if(firstPlace&&!first){setMenu(false);walkOutdoor(firstPlace);}else if(first){setMenu(false);goTo(first);}});
+  searchInput.addEventListener('keydown',e=>{if(e.key!=='Enter')return;e.preventDefault();if(inShop())return;navIntent=undefined;const term=normQuery(searchInput.value);const first=searchMatches(term)[0];const firstPlace=placeMatches(term)[0];lastSearch=undefined;if(firstPlace&&!first){setMenu(false);walkOutdoor(firstPlace);}else if(first){setMenu(false);goTo(first);}});
   searchInput.addEventListener('input', () => {
     const term = normQuery(searchInput.value), results = get('.walk-results');
     if (!term) { results.hidden = true; return; }
@@ -1031,9 +1055,9 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     if (bodyBtn) { if (bodyBtn.dataset.body !== look().body) { campus.setPlayer({ body: bodyBtn.dataset.body as Body, palette: 0 }); markChar(); loadCharacter(); party?.appearance(look().body, look().palette); } return; }
     if (palBtn) { campus.setPlayer({ palette: Number(palBtn.dataset.palette) }); markChar(); loadCharacter(); party?.appearance(look().body, look().palette); return; }
     const place = target.closest<HTMLElement>('[data-place]')?.dataset.place;
-    if (place) { setMenu(false); walkOutdoor(place); return; }
+    if (place) { if (inShop()) return; setMenu(false); walkOutdoor(place); return; }
     const destination = target.closest<HTMLElement>('[data-destination]')?.dataset.destination;
-    if (destination) { const d = world.destinations.find(d => d.id === destination); if (d) { setMenu(false); goTo(d); } return; }
+    if (destination) { if (inShop()) return; const d = world.destinations.find(d => d.id === destination); if (d) { setMenu(false); goTo(d); } return; }
     const action = target.closest<HTMLElement>('[data-action]')?.dataset.action;
     if((passenger.carried||v12?.locked)&&action!=='exit'&&action!=='reset'&&action!=='door'&&action!=='menu'&&action!=='menu-close')return;
     switch (action) {
@@ -1047,7 +1071,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       case 'sky': cycleSky(); break;
       case 'sound': void sound.toggle().then(soundLabel); break;
       case 'jump': avatar.cancelGesture();gestures.close();clearAuto(true); input.jump = true; break;
-      case 'reset': resetToSpawn(); break;
+      case 'reset': if (menuOpen()) setMenu(false); resetToSpawn(); break;
       case 'menu': setMenu(!menuOpen(), 'play'); break;
       case 'help': toggleHelp(); break;
       case 'journal': openNotebook(); break;
@@ -1057,7 +1081,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       // Back to walking first (chooseMode hides the welcome card), then reopen the card for body, colours and nickname.
       case 'character': chooseMode(false); markChar(); get('.walk-welcome').hidden = false; get<HTMLInputElement>('.walk-nick input').value = look().nickname; break;
       case 'restart-tour': if (confirm('重新開始新生導覽？保留角色、收藏、支線與校園手帳。')) { clearProgress(); location.reload(); } break;
-      case 'clear-all': if (confirm('清除全部導覽、收藏、支線與手帳紀錄？此操作無法復原，角色與暱稱保留。')) { clearProgress(); clearCampus(true); quests?.clear(); campusEvents?.clear(); v12?.clearWaterProgress(); localStorage.removeItem(QUEST_KEY); location.reload(); } break;
+      case 'clear-all': if (confirm('清除全部導覽、收藏、支線與手帳紀錄？此操作無法復原，角色與暱稱保留。')) { clearProgress(); clearCampus(true); quests?.clear(); campusEvents?.clear(); v12?.clearWaterProgress(); amenities?.log.clear(); localStorage.removeItem(QUEST_KEY); location.reload(); } break;
       case 'exit': close(); break;
     }
   });
@@ -1067,7 +1091,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   buildingSelect.addEventListener('change', () => { inspectedBuilding = buildingSelect.value; floorOptions(); chooseMode(true, true); });
   floorSelect.addEventListener('change', () => { if (!overview) chooseMode(true, true); });
   const campusUi = campusInfo ? new CampusUi(host, scene, world, uiStructure, campusData, campusInfo, {
-    goToBuilding: id => { const d = world.destinations.find(d => d.id === `${id}-1F-entrance`); if (d) { chooseMode(false); goTo(d); } else { chooseMode(false); walkOutdoor(({AD:'admin',IL:'library',GATE:'gate'} as Record<string,string>)[id] ?? id); } },
+    goToBuilding: id => { if (inShop()) return; const d = world.destinations.find(d => d.id === `${id}-1F-entrance`); if (d) { chooseMode(false); goTo(d); } else { chooseMode(false); walkOutdoor(({AD:'admin',IL:'library',GATE:'gate'} as Record<string,string>)[id] ?? id); } },
     inspectBuilding: id => { chooseMode(true); buildingSelect.value = id; buildingSelect.dispatchEvent(new Event('change')); },
     focusLandmark: id => {
       const bounds = landmarkBounds.get(id);
@@ -1093,6 +1117,10 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   const mapHidden = new Set<MapMarkerKind>();
   let collectionData: CollectionData | undefined;
   let mapMarkers: MapMarker[] = [], mapSelected: MapMarker | undefined, mapFrame = fitCampusFrame(1, 1);
+  // v17 W4: inside a shop the campus map shows the room at its door. The player, the map centre and teammates in
+  // the same room share this one projection; physics keeps the underground coordinates.
+  const onMap = (p: T.Vector3) => eateries?.mapPoint(p) ?? p;
+  const mateMarkers = (): MapMarker[] => { const all = party?.markers() ?? []; return eateries?.active ? all.map(m => { const q = eateries!.mapPoint(m)!; return { ...m, x: q.x, y: q.y, z: q.z }; }) : all; };
   let mapNotice = '', mapLoadFailed = false;
   let currentPlaceText = '中山・理工校園';
   let mapInitialized = false, mapTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1161,7 +1189,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       if (point) places.set(place, { id: `stamp:${place}`, kind: 'stamp', x: point.x, y: point.y, z: point.z, label: `章戳・${stamp.name}` });
     }
     out.push(...places.values());
-    if (party) out.push(...party.markers());
+    if (party) out.push(...mateMarkers());
     return out;
   };
   renderMap = coalesceMapDraw(() => {
@@ -1183,7 +1211,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     }
     mapMarkers = collectMarkers().filter(m => !mapHidden.has(m.kind) && markerVisible(m, mapFrame.scale));
     if (mapSelected && mapSelected.kind !== 'building' && !mapMarkers.some(m => m.id === mapSelected!.id)) { mapSelected = undefined; mapNotice = ''; }
-    minimapSheet.drawOverview(ctx, mapFrame, mapMarkers, mapSelected?.id, physics.position, rig.yaw, guideOverride?.point ?? director?.goal(), mapPlaces.map(p => ({ ...p, label: minimapSheet.buildings.find(b => `building:${b.id}` === p.id)?.name ?? p.label })));
+    minimapSheet.drawOverview(ctx, mapFrame, mapMarkers, mapSelected?.id, onMap(physics.position), rig.yaw, guideOverride?.point ?? director?.goal(), mapPlaces.map(p => ({ ...p, label: minimapSheet.buildings.find(b => `building:${b.id}` === p.id)?.name ?? p.label })));
     const selectionText = mapSelected?.poi ? `${mapSelected.label}・${hamasenCardCategory(mapSelected.poi.kind, mapSelected.poi.category)}` : mapSelected?.label;
     setText(mapPick.querySelector('span')!, mapNotice || selectionText || (mapLoadFailed ? '地圖暫時無法載入，請重新進入校園。' : minimapSheet.ready ? '點選標記或建築，再按「帶我去」。' : '地圖載入中…'));
     mapInfo.hidden = !mapSelected?.poi || !campusUi;
@@ -1220,7 +1248,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   }));
   get('[data-map-center]').addEventListener('click', () => {
     const scale = Math.max(1, mapFrame.scale);
-    mapFrame = clampFrame({ ...mapFrame, scale, x0: physics.position.x - mapFrame.width / scale / 2, z0: physics.position.z - mapFrame.height / scale / 2 }, minimapSheet.sheetBounds); renderMap();
+    mapFrame = clampFrame({ ...mapFrame, scale, x0: onMap(physics.position).x - mapFrame.width / scale / 2, z0: onMap(physics.position).z - mapFrame.height / scale / 2 }, minimapSheet.sheetBounds); renderMap();
   });
   host.querySelectorAll<HTMLElement>('[data-map-kind]').forEach(button => button.addEventListener('click', () => {
     const kind = button.dataset.mapKind as MapMarkerKind, show = mapHidden.has(kind);
@@ -1235,6 +1263,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   mapGo.addEventListener('click', () => {
     const picked = mapSelected;
     if (!picked) return;
+    if (inShop()) return; // before navIntent: a pick made inside a shop changes nothing
     navIntent = undefined; // the map pick is the newest request
     if (picked.poi) { setMenu(false); walkOutdoor(picked.id); return; }
     if (picked.kind === 'restroom') {
@@ -1283,7 +1312,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     return street?.startsWith('哈瑪星') ? street : street ? `哈瑪星・${street}` : '哈瑪星';
   }
   function updateUi() {
-    const foot = physics.position; let nearestBuilding = 'SC', best = Infinity;
+    const foot = onMap(physics.position); let nearestBuilding = 'SC', best = Infinity; // inside an eatery the map shows the shop door
     for (const b of campusData) {
       const p = foot.clone().applyMatrix4(inverseFrames.get(b.id)!), fs = world.floors.filter(f => f.buildingId === b.id);
       const box = (fs.find(f => f.data.level === 1) ?? fs[0]).data.bounds;
@@ -1299,6 +1328,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     const district=structure.context.hamasen?.polygon;
     const inHamasen = district ? insideWater([foot.x,foot.z],district) : hamasenEast !== undefined && foot.x >= hamasenEast && foot.z >= 100;
     currentPlaceText = actualPlaceText(buildingName, currentFloor.data.label, best, inHamasen ? hamasenPlaceText(foot) : director?.zoneLabel);
+    if (eateries?.active) currentPlaceText = `${eateries.active.short}・室內示意`;
     setText(get('#walk-place'), autoDestination ? `前往 ${autoDestination.label}` : currentPlaceText);
     lod.update(foot, { overview, buildingId: inspectedBuilding, floorId: floorSelect.value });
     const runBtn = get('[data-action=run]'); runBtn.classList.toggle('is-running', input.running); runBtn.setAttribute('aria-pressed', String(input.running));
@@ -1316,7 +1346,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       }
     }
     const minimapGoal = (autoPath.length ? autoPath.at(-1) : undefined) ?? guideOverride?.point ?? director?.goal();
-    const mates = party?.markers();
+    const mates = party ? mateMarkers() : undefined;
     let drewCampusMap = false;
     if ((overview && floorSelect.value === 'all') || (!overview && (party ? !partyFloor : best >= 4))) {
       const center = overview ? orbit.target : foot, heading = overview ? Math.atan2(camera.position.x - orbit.target.x, camera.position.z - orbit.target.z) : rig.yaw;
@@ -1340,7 +1370,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   function close() {
     cancelPendingParty();
     party?.dispose(); party = undefined;
-    clearPassenger();v12?.dispose();gestures.dispose();alive = false; stopLoadingTips(); campusUi?.dispose(); clearTimeout(statusTimer); cancelAnimationFrame(frameId);
+    clearPassenger();stopLifeSync?.();v12?.dispose();eateries?.dispose();disposeEateryShared();gestures.dispose();alive = false; stopLoadingTips(); campusUi?.dispose(); clearTimeout(statusTimer); cancelAnimationFrame(frameId);
     characterQa.dispose(); input.dispose(); window.removeEventListener('keydown',captureRhythmKey,{capture:true});document.removeEventListener('visibilitychange', soundVisibility); window.removeEventListener('campus-storage-error',storageFailed); window.removeEventListener('resize', resize); orbit.dispose(); navigation?.dispose();
     eventQueue.clear(); npcs?.releaseAllBorrowed(); eventInvite.remove();
     encounterScene.dispose();
@@ -1413,6 +1443,40 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     if(sitting&&playerSeat){avatar.setSeated(true,playerSeat.spec.yaw,playerSeat);rig.setSeated(true);}
     else {if(playerSeat)npcs?.seats.release(playerSeat.id,'player');playerSeat=undefined;avatar.setSeated(false);rig.setSeated(false);rig.poseView=undefined;}
   });
+  // v17 生活互動: free sitting shares eventPose; its target is `seat:<registry id>`.
+  let lifeStorage:Storage|undefined;try{lifeStorage=localStorage;}catch{/* private mode: the 生活圖鑑 lasts for this visit */}
+  amenities=new Amenities({
+    say,seats:()=>npcs?.seats,ground:(x,z)=>terrainRef?terrainRef.heightAt(x,z):-.055,
+    pose:(pose,target)=>eventPose.request(pose,target),poseTarget:()=>eventPose.target,
+    busy:()=>!!campusEvents?.activity||eventQueue.busy||bike.riding||!!rhythm||chase.active,riding:()=>bike.riding,
+    gesture:id=>{if(!avatar.seated){avatar.gesture(id);party?.gesture(id);}},cue:id=>sound.cue(id),screen:createAmenityScreen(host),
+  },new LifeLog(lifeStorage));
+  amenities.declare(Object.values(LIFE_ENTRIES)); // listed (greyed) before their points are loaded
+  // Another tab unlocked or cleared entries: take them over, and redraw the 生活圖鑑 page if it is open.
+  stopLifeSync=amenities.log.listen(window,()=>{const pane=get('[data-pane=life]');if(amenities&&!pane.hidden)pane.innerHTML=lifePanelHtml(amenities);});
+  if(eaterySpecs.length){
+    // The visible room is added straight to the scene and removed on leaving: outdoors the scene is unchanged.
+    eateries=new EateryInteriors(eaterySpecs,{root:scene,say,place:(p,radius,accept)=>physics.safeTeleport(p.clone(),radius,accept),rescue:()=>resetToSpawn(),
+      clear:(a,b)=>{const from=a.clone().setY(a.y+1),to=b.clone().setY(b.y+1);return physics.sweep(from,to,.15)>=from.distanceTo(to)-.05;},
+      moved:()=>{clearAuto(true);autoFollow=false;pendingDestination=undefined;input.release();selectedInteraction=undefined;party?.markDiscontinuity();rig.snap(physics.position);rig.protect();},
+      face:yaw=>{rig.yaw=yaw;avatar.face(yaw);},register:(group,points)=>amenities?.register(group,points),unregister:group=>amenities?.unregister(group)});
+    amenities.declare([EATERY_SEAT_ENTRY,...eaterySpecs.map(eateryOrderEntry)]);
+  }
+  const freeSeatId=()=>eventPose.target?.startsWith('seat:')?eventPose.target.slice(5):undefined;
+  /** Points that exist once the world and the story zones are loaded. Placed props register when their models arrive. */
+  function registerAmenities(zones:StoryZones) {
+    if(!amenities)return;
+    amenities.register('story-seats',storySeatPoints(zones.seats??{}));
+    amenities.register('entrance-benches',entranceBenchPoints((world.display.getObjectByName('Campus art')?.userData.benchSpots??[]) as [number,number][]));
+    const frame=world.frames.get('SC'),scale=world.scales.get('SC');
+    const interiors=frame&&scale?interiorPoints(world.floors.filter(f=>f.buildingId==='SC').flatMap(f=>((f.group.userData.interiors??[]) as InteriorLayout[]).map(layout=>({layout,floorY:f.y}))),frame,scale):[];
+    amenities.register('sc-interiors',interiors);
+    // Desk chairs that walk-world built in the rooms of the other buildings.
+    amenities.register('room-chairs',world.floors.filter(f=>f.buildingId!=='SC').flatMap(f=>{const at=world.frames.get(f.buildingId);return at?roomChairPoints((f.group.userData.chairs??[]) as RoomChair[],f.y,at).map(p=>({...p,id:`${f.buildingId}/${p.id}`})):[];}));
+    // The shop in the SC basement has its own counter; the outdoor sign then only points the way.
+    amenities.register('dining',diningPoints(campusInfo?.buildings??{},interiors.some(p=>p.entry.id==='order:sc-shop')?['campus-poi-sc-coop']:[]));
+    amenities.register('library',libraryDeskPoints(zones.zones['library-door']));
+  }
   const questChoice=(quest:string,step:string)=>quests?.progress.quests[quest]?.choices[step];
   const eventSpeech=new Map<string,{text:string;until:number}>();
   let eventMoveFailed=false,eventWalkSeconds=0;
@@ -1437,7 +1501,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     say:(id,text)=>{if(npcs && !npcs.isAbsent(id))eventSpeech.set(id,{text,until:performance.now()+7000});},
     invite:c=>{eventInvite.innerHTML=`<strong>${safe(npcs?.displayName(c.host)??c.host)}</strong><p>${safe(c.text)}</p><button type="button" data-event-answer="yes">${safe(c.accept)}</button><button type="button" data-event-answer="no">${safe(c.decline)}</button>`;},
     objective:text=>director?.ui.eventObjective(text,()=>cancelCampusActivity()),
-    pose:(pose,at)=>eventPose.request(pose,at),
+    pose:(pose,at)=>{amenities?.stand();eventPose.request(pose,at);}, // an activity's pose ends a free seat first
     rhythm:command=>startRhythm(command),stopRhythm:()=>stopRhythm(),questChoice,
     achievement:id=>{
       const fresh=!campus.progress.achievements.includes(id);campus.achieve(id);
@@ -1499,12 +1563,13 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   }
   function updatePlayerPose() {
     const zone=eventPose.target?.startsWith('zone:')?eventPose.target.slice(5):undefined;
-    const seatId=zone?storySeatZones[zone]:undefined;
+    const seatId=zone?storySeatZones[zone]:freeSeatId();
     const seat=playerSeat??(seatId?npcs?.seats.get(seatId):undefined);
     const moving=movementRequested||playerMoved||movementIntent()||!physics.onGround;
     const near=!!seat&&withinSeatApproach(seat,physics.position)&&!!npcs?.seats.available(seat.id,'player');
     if(eventPose.requested&&!moving&&near&&seat&&npcs?.seats.claim(seat.id,'player'))playerSeat=seat;
     eventPose.update(moving,near);
+    amenities?.tick(eventPose.sitting,movementRequested||movementIntent());
     if(rhythm && moving)cancelCampusActivity();
   }
   function startRhythm(command:RhythmCommand) {
@@ -1536,7 +1601,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
         }
       }
     }
-    if(!campusEvents?.activity && !eventQueue.busy){eventPose.request('stand');sound.stopRhythm();director?.ui.stayProgress();}
+    if(!campusEvents?.activity && !eventQueue.busy){if(!freeSeatId())eventPose.request('stand');sound.stopRhythm();director?.ui.stayProgress();}
   }
 
   function updateEventSpeech(time:number) {
@@ -1797,6 +1862,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     return n ? (n.path.at(-1) ?? n.position).clone() : undefined;
   }
   function walkToPoint(goal: T.Vector3, label: string) {
+    if(eateries?.active){say('先離開店內，再開始帶路。',3000);return false;}
     navIntent = undefined; // a newer request replaces a waiting classroom / cross-tunnel pick
     const p = planRoute(goal);
     if (!p.length) { say('找不到通往任務地點的路，請跟著金色箭頭走。', 4000); return false; }
@@ -1875,6 +1941,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       npcs = new NpcManager(zones, routes, terrainRef, asset, npcData, hamasenWest);npcs.seatPropsReady(false); scene.add(npcs.group);
       if(structure.context.hamasen&&terrainRef&&streetPropsEnabled())world.display.add(hamasenStreetProps(structure.context,terrainRef,{npcData,stops:v12Data.bus?.stops,tier:()=>quality.tier,portal:world.display.userData.hamasenTunnelProfile,isLandmark:isHamasenModelFootprint,pathDistance:(x,z)=>graph.edgeDistance(x,z),views:hamasenCardViews(campusInfo)}));
       world.display.add(campusLifeSigns(terrainRef));
+      registerAmenities(zones);
       startupJobs.push(addSeatProps(world.display.getObjectByName('Campus art')??scene,npcs.seats,asset,()=>alive).then(group=>{
         if(!alive)return;seatProps=group;const specs=group.userData.obstacles as Obstacle[];physics.addObstacles(specs);obstacleField.add(specs);npcs?.seatPropsReady(specs.length>0);
       }));
@@ -1895,7 +1962,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
         pathDistance: (x, z) => g.edgeDistance(x, z),
         ground: (x, z) => terrainRef ? terrainRef.heightAt(x, z) : -.055,
         seaLevel: terrainRef?.seaLevel ?? -.4, keepClear: keep,allowed:world.display.userData.placementAllowed,tetrapodZones:v12Data.sea?.hazards?.filter(h=>h.kind==='breakwater').map(h=>h.polygon),
-      }), TIERS[tier].detail.props), asset, (x, z) => terrainRef ? terrainRef.heightAt(x, z) : -.055, () => alive).then(group => { if (!alive) return; const specs = (group.userData.obstacles ?? []) as Obstacle[]; physics.addObstacles(specs); obstacleField.add(specs); growable?.setVolumes('campus-props', vegetationBoxes(specs)); featureStatus.props='ready'; });
+      }), TIERS[tier].detail.props), asset, (x, z) => terrainRef ? terrainRef.heightAt(x, z) : -.055, () => alive).then(group => { if (!alive) return; amenities?.register('props',propPoints(group.userData.spots ?? [])); const specs = (group.userData.obstacles ?? []) as Obstacle[]; physics.addObstacles(specs); obstacleField.add(specs); growable?.setVolumes('campus-props', vegetationBoxes(specs)); featureStatus.props='ready'; });
       } catch(e) { featureStatus.props='degraded'; console.warn('props',e); }
       finally { propsReady=true;validateRoutes(); } })());
       npcDefinitions = npcData;
@@ -2164,8 +2231,9 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       physics.step(direction, dt, jump, bike.riding ? RIDE_SPEED * speedScale : input.running && !autoPath.length ? RUN_SPEED : WALK_SPEED);
       jumped = jump && wasGround && !physics.onGround;
       if (pendingDestination && physics.onGround) { const d = pendingDestination; pendingDestination = undefined; goTo(d); }
-      if (physics.position.y < -20 && !v12?.fitness.portal) { clearAuto();if(physics.recoverSafe() || moveSafely(world.spawn)) {party?.markDiscontinuity();rig.snap(physics.position);say('已回到最近的安全位置。');}else{recoveryFailed=true;setMenu(true,'play');say('目前找不到安全落點，已暫停移動；請使用回到起點或返回校園地圖。',0);} }
+      if (physics.position.y < -20 && !v12?.fitness.portal && !eateries?.active) { clearAuto();if(physics.recoverSafe(p=>p.y>-20) || moveSafely(world.spawn)) {party?.markDiscontinuity();rig.snap(physics.position);say('已回到最近的安全位置。');}else{recoveryFailed=true;setMenu(true,'play');say('目前找不到安全落點，已暫停移動；請使用回到起點或返回校園地圖。',0);} }
     }
+    eateries?.update(physics.position);
     v12?.afterMovement(motionPaused?0:dt,externalMode);
     const speed = Math.hypot(physics.position.x - previous.x, physics.position.z - previous.z) / Math.max(dt, 1e-3);
     const surfaceHeight = physics.supportAt(physics.position.x, physics.position.z, physics.position.y);
@@ -2176,10 +2244,12 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     if (bike.riding && !avatar.riding) { bike.riding = false; physics.setRiding(false, avatar.heading); say('前後輪無法同時貼住路面，已下車步行。', 2500); }
     if(wasRiding&&!bike.riding)rig.protect();
     if (party) {
-      const context = v12?.presentationContext();
+      const v12Context = v12?.presentationContext(), eaterySpace = eateries?.space;
+      const context = eaterySpace ? {...(v12Context ?? {mode: WALK_MOTION}), interiorSceneId: eaterySpace} : v12Context;
       const lift = passenger.presentation(world, physics.position, !bike.riding && (!context || context.mode.kind === 'walk') && !context?.interiorSceneId);
       party.present(time, avatar, physics.position, lift.mode, {
         v12: context, riding: bike.riding, talking: !!director?.ui.dialogueOpen, liftDestination: lift.destination,
+        seat: eventPose.sitting ? playerSeat?.foot : undefined, // teammates see the sitter on the seat, not at the standing spot
       });
     }
     animateDoors(world.doors, physics.position, dt);
@@ -2241,7 +2311,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     }
     if (sound.enabled) {
       if (time - lastSea > 1000) { lastSea = time; seaMix = seaProximity(physics.position); }
-      const indoors = physics.position.y > 1.5 || placeIndoors;
+      const indoors = physics.position.y > 1.5 || placeIndoors || !!eateries?.active;
       sound.ambience(seaMix, sky.preset === 'night' ? 0 : sky.preset === 'sunset' ? .4 : 1, indoors);
       if (walking && !overview && physics.onGround && !v12?.ownsMotion) sound.footsteps(speed, dt, indoors ? 'hard' : 'soft');
     }
@@ -2430,6 +2500,8 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     /** QA only: hide scene groups by name prefix to measure their draw cost. */
     qaHide: (prefix: string, hidden = true) => { if (!QA) return 0; let n = 0; scene.traverse(o => { if (o.name.startsWith(prefix)) { o.visible = !hidden; n++; } }); return n; },
     get photo() { return { active: photo.active, yaw: photo.yaw, pitch: photo.pitch, goal: host.querySelector('.photo-goal:not([hidden])')?.textContent ?? null, sun: sky.sunDir.toArray() }; },
+    get eatery() { return {rooms:eaterySpecs.length,active:eateries?.active?.id,space:eateries?.space,shown:scene.children.filter(o=>o.name.startsWith('Eatery ')).length}; },
+    get amenities() { return {counts:amenities?.counts(),groups:Object.fromEntries((amenities?.groupIds()??[]).map(id=>[id,amenities!.points(id).length])),freeSitting:!!amenities?.freeSitting,life:amenities?.log.snapshot()}; },
     get campusEvents() { return {seated:eventPose.sitting,rhythm:rhythm?.round.sample(),activity:campusEvents?.activity,progress:campusEvents?.snapshot(),commandsPending:eventQueue.busy}; },
     get game() { return { quiz: quiz?.open ?? false, chase: chase.active, timer: host.querySelector('.q-timer:not([hidden])')?.textContent ?? null, monkey: npcs?.get('m3-thief')?.position.toArray() }; },
     get sound() { return { enabled: sound.enabled, state: sound.state, music: sound.musicPlaying }; },

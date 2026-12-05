@@ -5,7 +5,7 @@
  ],
  "cell": 4.0,
  "cols": 478,
- "rows": 464,
+ "rows": 528,
  "layout": "Float32 LE, row-major: index = row*cols+col, x = origin[0]+col*cell, z = origin[1]+row*cell (vertex grid)",
  "minY": -2.0,
  "maxY": 189.054,
@@ -36,7 +36,7 @@
   "crs": "TWD97 / TM2 zone 121 (EPSG:3826), heights TWVD2001 metres; ASCII 'E N H' per line, 20 m spacing, -999 = no data (sea)"
  },
  "license": "政府資料開放授權條款－第1版 (Open Government Data License, Taiwan, v1.0); attribution: 內政部",
- "sha256": "004f2deefcaa3dae406ca73c97b522374dfd80e5d8d41f4637aa85cd6c8f1c27",
- "bytes": 887168,
+ "sha256": "7c51c21c578ff511776e07a2e45e87522161b98a2a62fbdc3bc846560620de6f",
+ "bytes": 1009536,
  "note": "Relative heights (science/engineering ground = 0). Sea = DTM no-data minus OSM roads/buildings, set to seabed. Lowland below 0 is vertically compressed by 0.110 so real sea level sits at seaLevel (true MSL is -5.45 relative). Hills unchanged; the 4 m grid resamples a 20 m DTM (bare earth). Road flattening not applied."
 }

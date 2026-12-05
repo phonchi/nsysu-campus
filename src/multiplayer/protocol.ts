@@ -3,8 +3,9 @@ import { WORLD_BOUNDS } from '../world/bounds.ts';
 
 // v3 (v14): the sample envelope reaches the open sea (x ≥ -880) and adds the sail mode.
 // v4: the envelope reaches 濱海一路 in front of the ferry (z ≤ 764); a v3 tab would close on such a sample.
+// v5: 哨船頭 extends the envelope to z = 1004. A v4 tab would disconnect on samples south of z = 764.
 // The relay rejects other versions, so an older tab gets the friendly version notice.
-export const VERSION = 4;
+export const VERSION = 5;
 export const MAX_BYTES = 8192;
 export const MAX_SAMPLES = 8;
 export const AWAY_MS = 12_000;

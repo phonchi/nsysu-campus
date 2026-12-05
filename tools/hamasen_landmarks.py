@@ -1006,7 +1006,87 @@ def ferry(api):
     return lm
 
 
+def consulate_residence(api):
+    """L-shaped hilltop house and open lower verandas, fitted to OSM way 205060859."""
+    lid = 'hamasen-consulate-residence'
+    api.place(lid, 205060859, (49.87, 851.9), -.4547, elevation=25.4, footings=False, note='打狗英國領事官邸')
+    lm = api.LM(lid, '打狗英國領事官邸', 4500)
+    brick = lm.tile('veranda brick', 'brick', span=(2, 2), color='#ae6048', mortar='#b68a73', course=7)
+    reveals = lm.solid('#90523d')
+    stone = lm.solid('#bcae99')
+    trim = lm.solid('#ddbda2')
+    window = lm.tile('timber sash', 'window', span=(2, 2), wall='#ad614c', mull=2)
+    roof = tiles(lm, 'terracotta', '#9e5944', '#7d4536', '#b27355')
+    # Local Blender +Y points up the long wing. Two solid rooms leave a 2.4 m
+    # veranda around the outside of the L; the continuous deck covers both wings.
+    left, right, front, elbow, tail, back = -7.4, 10.9, -9., .7, 1.7, 12.9
+    plan = [(left, front), (right, front), (right, elbow), (tail, elbow), (tail, back), (left, back)]
+    floor, storey = 1.35, 3.65
+    lm.prism(plan, -3.2, floor, brick, stone, cell=(3.2, 2))
+    lm.col(1.75, (front+elbow)/2, -3.2, right-left, elbow-front, floor+3.2, walk=True, tag='veranda-front')
+    lm.col((left+tail)/2, (elbow+back)/2, -3.2, tail-left, back-elbow, floor+3.2, walk=True, tag='veranda-wing')
+    for x0,x1,y0,y1 in [(left+2.4,right-2.4,front+2.4,elbow-2.4), (left+2.4,tail-2.4,elbow-2.4,back-2.4)]:
+        lm.box((x0+x1)/2,(y0+y1)/2,floor,x1-x0,y1-y0,2*storey,window,cell=(3.4,storey),col=True)
+    lm.prism(plan, floor+storey-.17, floor+storey, trim, stone, bottom=trim)
+    # Both storeys have real arched openings, including the visible soffits.
+    for a,b in zip(plan, plan[1:]+plan[:1]):
+        length = math.dist(a,b)
+        bays = max(1, round(length/3.55))
+        pitch = length/bays
+        angle = math.atan2(b[1]-a[1], b[0]-a[0])
+        for k in range(bays):
+            u = (k+.5)/bays
+            x, y = (a[0]+(b[0]-a[0])*u, a[1]+(b[1]-a[1])*u)
+            for level in range(2):
+                with lm.at(x,y,floor+level*storey,angle):
+                    opening = pitch-.52
+                    lm.arch_face(opening,1.8,pitch,storey,0,7,brick)
+                    lm.arch_face(opening,1.8,pitch,storey,.33,7,brick,back=True)
+                    lm.arch_soffit(opening,1.8,0,.33,7,reveals)
+                    if level:
+                        lm.box(0,.18,0,opening,.18,.60,brick,trim)
+                    else:
+                        for side in (-1,1):
+                            lm.col(side*(pitch/2-.13),.165,0,.26,.33,storey)
+    for x,y,width,depth in [(1.75,(front+elbow)/2,right-left,elbow-front),
+                            ((left+tail)/2,(back+elbow)/2,tail-left,back-elbow)]:
+        with lm.at(x,y,0, math.pi/2 if depth>width else 0):
+            span, across = max(width,depth), min(width,depth)
+            hip_ridge(lm,floor+storey*2,span+.8,across+.8,1.85,span-across+1,roof,reveals)
+    # The south flight starts below the uneven front lawn and emerges one
+    # tread at a time. Keep a full foundation below every walkable riser.
+    lm.stairs(1.75,-13.8,-.5,2.9,4.8,1.85,12,stone)
+    views(lm,37,target=(0,0,3.5))
+    return lm
+
+
+def consulate_office(api):
+    """Single-storey L-shaped waterfront office, OSM way 263949136."""
+    lid = 'hamasen-consulate-office'
+    api.place(lid,263949136,(87.88,959.87),.207,footings=False,note='打狗英國領事館山下辦公室')
+    lm = api.LM(lid,'打狗英國領事館山下辦公室',4500)
+    # The waterfront office has a lime-plastered facade, exposed brick returns,
+    # arcaded windows, pale pilasters and a tiled roof over each wing.
+    brick = lm.tile('red brick', 'brick', span=(2,2), color='#af5a42', mortar='#c49c83')
+    window = lm.tile('arched sash', 'arch', span=(2,2), wall='#eadbc6', wall_kind='solid',
+                     shape='segment', box=(.12,.13,.88,.84), frame='#ae6449', mullions=True)
+    trim = lm.solid('#d4c6ad')
+    roof = tiles(lm,'red tile','#a65038','#813f30','#c97a54')
+    for x0,x1,y0,y1 in [(-8.2,1.2,-10.,14.2),(1.2,11.3,-10.,2.5)]:
+        x,y=(x0+x1)/2,(y0+y1)/2
+        w,d=x1-x0,y1-y0
+        lm.box(x,y,-.35,w,d,.72,brick,trim,col=True)
+        lm.box(x,y,.37,w,d,3.75,window,cell=(3.15,4),col=True)
+        lm.box(x,y,4.12,w+.24,d+.24,.18,trim)
+        with lm.at(x,y,0,math.pi/2):
+            hip_ridge(lm,4.3,d+.85,w+.85,1.63,max(1.2,d-w),roof,trim)
+    views(lm,36)
+    return lm
+
+
 BUILDERS = {
+    'hamasen-consulate-residence': consulate_residence,
+    'hamasen-consulate-office': consulate_office,
     'hamasen-wude': wude,
     'hamasen-temple': temple,
     'hamasen-mrt-exit-1': exit_one,

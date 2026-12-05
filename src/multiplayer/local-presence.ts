@@ -121,8 +121,10 @@ export function floorLookup(floors: readonly WorldFloor[], inverse: ReadonlyMap<
   });
 }
 
-export function sampleLocalPresentation(time: number, avatar: Avatar, motion: MotionMode, place: PartyPlace, talking: boolean): Sample {
-  return { t: time, p: avatar.root.position.toArray(), yaw: avatar.heading,
+/** `seat` is where a seated player's model actually is (ChairPose moves the model onto the seat, the root stays
+ * at the standing spot). Same `p` and `sit` as before: no protocol change. */
+export function sampleLocalPresentation(time: number, avatar: Avatar, motion: MotionMode, place: PartyPlace, talking: boolean, seat?: { toArray(): number[] }): Sample {
+  return { t: time, p: (seat && avatar.state === 'sit' ? seat.toArray() : avatar.root.position.toArray()) as [number, number, number], yaw: avatar.heading,
     anim: talking && avatar.state === 'idle' ? 'talk' : avatar.state,
     mode: motion.kind === 'watercraft' ? motion.type : motion.kind,
     ...place };

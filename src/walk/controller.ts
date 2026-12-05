@@ -274,9 +274,11 @@ export class RapierController implements CharacterController {
     return false;
   }
 
-  /** Recent grounded positions, nearest first; an unsupported teleport never replaces them. */
-  recoverSafe(): boolean {
-    const near = [...this.safe].reverse().map(p => p.clone()).sort((a, b) => Math.hypot(a.x - this.position.x, a.z - this.position.z) - Math.hypot(b.x - this.position.x, b.z - this.position.z));
+  /** Recent grounded positions, nearest first; an unsupported teleport never replaces them.
+   * `accept` limits them to one space: the history also holds footholds of the underground rooms (餐廳, 健身中心),
+   * which share XZ with the hill above them. */
+  recoverSafe(accept?: (candidate: Vector3) => boolean): boolean {
+    const near = [...this.safe].reverse().filter(p => !accept || accept(p)).map(p => p.clone()).sort((a, b) => Math.hypot(a.x - this.position.x, a.z - this.position.z) - Math.hypot(b.x - this.position.x, b.z - this.position.z));
     for (const p of near) if (this.safeTeleport(p, 0)) return true;
     return false;
   }

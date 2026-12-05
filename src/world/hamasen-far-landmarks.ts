@@ -1,7 +1,6 @@
 /**
  * Landmarks beyond the walkable district, drawn as one vertex-coloured mesh: the Pier-2 Penglai warehouses and
- * the C13 light-rail stop to the east, and the former British consulate (residence on its hill, office at the
- * foot) to the south-west. Outlines are OSM footprints in world metres (artifacts/v15/w1/landmark-coords.json).
+ * the C13 light-rail stop to the east. Outlines are OSM footprints in world metres (artifacts/v15/w1/landmark-coords.json).
  */
 import * as T from 'three';
 import type { Point2 } from '../walk-types';
@@ -23,27 +22,10 @@ const C13_ROOFS:{osmId:number;outline:Point2[]}[]=[
  {osmId:1056803930,outline:[[1368.77,665.84],[1366.8,669.79],[1381.79,677.18],[1383.75,673.23]]},
  {osmId:1056803931,outline:[[1371.77,659.61],[1369.8,663.54],[1384.78,670.93],[1386.75,666.99]]},
 ];
-const RESIDENCE:Point2[]=[[48.92,837.13],[57.04,841.1],[51.64,852.02],[60,856.1],[55.7,864.8],[49.07,861.56],[39.22,856.76]];
-const OFFICE:Point2[]=[[81.98,971.37],[76.94,947.66],[86.16,945.73],[88.59,957.21],[98.43,955.15],[101.02,967.38],[91.51,969.36]];
 /** The railway backdrop leaves these footprints to this module, so that nothing is drawn twice. */
 export const FAR_LANDMARK_OSM_IDS:ReadonlySet<number>=new Set([...WAREHOUSES,...C13_ROOFS].map(b=>b.osmId));
 
-/**
- * Schematic ground south of the terrain grid (示意): the drawn terrain ends at z = 752 halfway up Shaochuantou hill, and
- * no elevation data reaches the consulate. The slope continues the grid's last row, levels off about 30 m up
- * where the residence stands, and falls to a low shore terrace at the office.
- */
-const HILL={x0:-20,x1:196,z0:752,z1:990,top:30};
-function consulateHill(terrain:Terrain,x:number,z:number){
- const crest=Math.min(HILL.top,34*Math.exp(-(((x-52)/75)**2+((z-850)/62)**2)));
- const terrace=3*T.MathUtils.clamp(1.6-(((x-88)/40)**2+((z-960)/30)**2),0,1);
- const inside=T.MathUtils.smoothstep(x,HILL.x0,HILL.x0+30)*(1-T.MathUtils.smoothstep(x,HILL.x1-25,HILL.x1))*(1-T.MathUtils.smoothstep(z,HILL.z1-20,HILL.z1));
- const mound=Math.max(crest,terrace)*inside;
- const drawn=mound<.4?terrain.seaLevel-.8:mound;
- return T.MathUtils.lerp(terrain.heightAt(x,HILL.z0-.1)-.25,drawn,T.MathUtils.smoothstep(z,HILL.z0,HILL.z0+54));
-}
-
-export function hamasenFarLandmarks(terrain:Terrain,eastGround:HeightAt):T.Group{
+export function hamasenFarLandmarks(_terrain:Terrain,eastGround:HeightAt):T.Group{
  const group=new T.Group();
  group.name='Hamasen · far landmarks';
  group.userData.visualOnly=true;
@@ -117,54 +99,6 @@ export function hamasenFarLandmarks(terrain:Terrain,eastGround:HeightAt):T.Group
    quad(at(along-.22*du,width/2-.22*dv,.35),at(along+.22*du,width/2+.22*dv,.35),at(along+.22*du,width/2+.22*dv,4.4),at(along-.22*du,width/2-.22*dv,4.4),post);
   }
  }
-
- // Consulate hill: a vegetated slope (示意, see consulateHill).
- const grass=colour('#5f8a4c'),scrub=colour('#4c7440'),shore=colour('#9a9482'),mix=new T.Color();
- const cols=18,rows=10;
- const hill=(i:number,j:number):P=>{
-  const x=HILL.x0+(HILL.x1-HILL.x0)*i/cols,z=HILL.z0+(HILL.z1-HILL.z0)*j/rows;
-  return [x,consulateHill(terrain,x,z),z];
- };
- for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
-  const a=hill(i,j),b=hill(i+1,j),c=hill(i+1,j+1),d=hill(i,j+1),top=Math.max(a[1],b[1],c[1],d[1]);
-  if(top<terrain.seaLevel)continue;
-  const tint=top<2.2?shore:mix.copy(grass).lerp(scrub,.5+.5*Math.sin(i*1.7+j*2.3)).clone();
-  quad(a,d,c,b,tint);
- }
-
- // Former British consulate: red brick with continuous round-arched verandas, hipped roofs.
- const brick=colour('#a8553f'),stone=colour('#ded8c8'),shade=colour('#3d302b'),roofTile=colour('#7c4f41');
- const consulate=(outline:Point2[],base:number,storeys:number,storey:number)=>{
-  const [cx,cz]=centroid(outline),top=base+storeys*storey;
-  for(const e of edges(outline)){
-   plate(e,0,e.length,base-1.5,top,0,brick);
-   plate(e,0,e.length,top-.3,top,.05,stone);
-   const bays=Math.max(1,Math.floor(e.length/3.1)),bay=e.length/bays;
-   for(let level=0;level<storeys;level++){
-    const floor=base+level*storey;
-    if(level)plate(e,0,e.length,floor-.18,floor+.18,.05,stone);
-    for(let n=0;n<bays;n++){
-     // Arch: a tall opening closed by a half round.
-     const mid=(n+.5)*bay,half=bay*.34,spring=floor+storey*.52,point=(s:number,y:number):P=>[e.a[0]+e.tx*s+e.nx*.07,y,e.a[1]+e.tz*s+e.nz*.07];
-     plate(e,mid-half,mid+half,floor+.35,spring,.07,shade);
-     for(let k=0;k<4;k++){
-      const a0=Math.PI*k/4,a1=Math.PI*(k+1)/4;
-      tri(point(mid,spring),point(mid+half*Math.cos(a0),spring+half*Math.sin(a0)),point(mid+half*Math.cos(a1),spring+half*Math.sin(a1)),shade);
-     }
-    }
-   }
-  }
-  // Hipped roof: eaves 0.7 m out, rising to a small flat at the middle.
-  const eaveOf=(p:Point2):P=>[p[0]+(p[0]-cx)*.09,top,p[1]+(p[1]-cz)*.09],crown=(p:Point2):P=>[cx+(p[0]-cx)*.28,top+2.6,cz+(p[1]-cz)*.28];
-  outline.forEach((p,i)=>{
-   const q=outline[(i+1)%outline.length];
-   quad(eaveOf(p),eaveOf(q),crown(q),crown(p),roofTile);
-   tri(crown(p),crown(q),[cx,top+2.6,cz],roofTile);
-  });
- };
- const [rx,rz]=centroid(RESIDENCE),[ox,oz]=centroid(OFFICE);
- consulate(RESIDENCE,consulateHill(terrain,rx,rz)-.3,2,4.3);
- consulate(OFFICE,consulateHill(terrain,ox,oz)-.3,1,5.2);
 
  const geometry=new T.BufferGeometry();
  geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));

@@ -80,17 +80,56 @@ export function pointInPolygon([x, z]: MapPoint, polygon: readonly MapPoint[]): 
   return inside;
 }
 export interface LabelBox { x: number; y: number; width: number; height: number; priority: number; minScale?: number }
+type Rect = Pick<LabelBox, 'x' | 'y' | 'width' | 'height'>;
+const labelGap = 4;
+const labelOverlap = (a: Rect, b: Rect) =>
+  a.x < b.x + b.width + labelGap && a.x + a.width + labelGap > b.x &&
+  a.y < b.y + b.height + labelGap && a.y + a.height + labelGap > b.y;
+
 export function declutterLabels<T extends LabelBox>(labels: readonly T[], width: number, height: number, scale: number, blocked: readonly LabelBox[] = []): T[] {
   const out: T[] = [], occupied = [...blocked];
   for (const label of [...labels].sort((a, b) => b.priority - a.priority)) {
     if (scale < (label.minScale ?? 0) || label.x < 2 || label.y < 2 || label.x + label.width > width - 2 || label.y + label.height > height - 2) continue;
-    if (occupied.some(b => label.x < b.x + b.width + 4 && label.x + label.width + 4 > b.x && label.y < b.y + b.height + 4 && label.y + label.height + 4 > b.y)) continue;
+    if (occupied.some(b => labelOverlap(label, b))) continue;
     out.push(label); occupied.push(label);
   }
   return out;
 }
 
 export interface PlacedMapLabel extends LabelBox { id: string; label: string; anchorX: number; anchorY: number }
+/** Between the regular rows, search the free horizontal intervals immediately
+ * above and below occupied boxes. Stay within the major label's usual reach. */
+function nearestLabelGap(ax: number, ay: number, width: number, height: number, frame: MapFrame, occupied: readonly LabelBox[]): MapPoint | undefined {
+  const preferredX = ax - width / 2, preferredY = ay - height / 2;
+  const minX = Math.max(4, ax - width - 132), maxX = Math.min(frame.width - width - 4, ax + 132);
+  const minY = Math.max(4, preferredY - 144), maxY = Math.min(frame.height - height - 4, preferredY + 144);
+  const rows = new Set([minY, maxY, limit(preferredY, minY, maxY)]);
+  const byX = [...occupied].sort((a, b) => a.x - b.x);
+  for (const box of byX) {
+    rows.add(Math.floor(box.y - height - labelGap));
+    rows.add(Math.ceil(box.y + box.height + labelGap));
+  }
+  let best: MapPoint | undefined, bestDistance = Infinity;
+  for (const y of rows) {
+    if (y < minY || y > maxY) continue;
+    let left = minX;
+    const considerGap = (right: number) => {
+      if (right < left) return;
+      const x = limit(preferredX, left, right);
+      const distance = (x - preferredX) ** 2 + (y - preferredY) ** 2;
+      if (distance < bestDistance) { best = [x, y]; bestDistance = distance; }
+    };
+    for (const box of byX) {
+      if (y + height + labelGap <= box.y || y >= box.y + box.height + labelGap) continue;
+      considerGap(Math.min(maxX, Math.floor(box.x - width - labelGap)));
+      left = Math.max(left, Math.ceil(box.x + box.width + labelGap));
+      if (left > maxX) break;
+    }
+    considerGap(maxX);
+  }
+  return best;
+}
+
 /** Major names may move to nearby clear rows; leader lines keep displaced labels tied to their places. */
 export function layoutMapLabels(labels: readonly MapLabel[], frame: MapFrame, measure: (text: string) => number, blocked: readonly LabelBox[]): PlacedMapLabel[] {
   const out: PlacedMapLabel[] = [], occupied = [...blocked];
@@ -102,7 +141,7 @@ export function layoutMapLabels(labels: readonly MapLabel[], frame: MapFrame, me
     const ax = (l.x - frame.x0) * frame.scale, ay = (l.z - frame.z0) * frame.scale;
     if (ax < 0 || ay < 0 || ax > frame.width || ay > frame.height) continue;
     const width = measure(l.label) + 8, height = 20;
-    if (width > frame.width - 8) continue;
+    if (width > frame.width - 8 || height > frame.height - 8) continue;
     const gap = frame.scale >= .55 ? 19 : 12;
     const candidates = [[ax - width / 2, ay + gap], [ax + gap, ay - height / 2], [ax - width - gap, ay - height / 2], [ax - width / 2, ay - height - gap]];
     // Use nearby rows and the open space beside the campus, rather than moving a crowded
@@ -110,11 +149,13 @@ export function layoutMapLabels(labels: readonly MapLabel[], frame: MapFrame, me
     if (l.major || MAJOR_MAP_NAMES[l.id]) for (const offset of [12, 36, 60, 84, 108, 132]) for (const dy of (l.major ? [0, -24, 24, -48, 48, -72, 72, -96, 96, -120, 120, -144, 144] : [0, -24, 24, -48, 48])) {
       candidates.push([ax + offset, ay + dy - height / 2], [ax - width - offset, ay + dy - height / 2]);
     }
-    for (const [x, y] of candidates) {
-      const candidate = { id: l.id, label: l.label, x: limit(x, 4, frame.width - width - 4), y: limit(y, 4, frame.height - height - 4), width, height, priority: l.priority, anchorX: ax, anchorY: ay };
-      if (declutterLabels([candidate], frame.width, frame.height, frame.scale, occupied).length) {
-        out.push(candidate); occupied.push(candidate); placedIds.add(l.id); placedTexts.add(l.label); break;
-      }
+    const clampCandidate = ([x, y]: number[]): MapPoint => [limit(x, 4, frame.width - width - 4), limit(y, 4, frame.height - height - 4)];
+    const fits = ([x, y]: MapPoint) => !occupied.some(box => labelOverlap({ x, y, width, height }, box));
+    const position = candidates.map(clampCandidate).find(fits)
+      ?? (l.major ? nearestLabelGap(ax, ay, width, height, frame, occupied) : undefined);
+    if (position) {
+      const placed = { id: l.id, label: l.label, x: position[0], y: position[1], width, height, priority: l.priority, anchorX: ax, anchorY: ay };
+      out.push(placed); occupied.push(placed); placedIds.add(l.id); placedTexts.add(l.label);
     }
   }
   return out;

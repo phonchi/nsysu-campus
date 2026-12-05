@@ -88,23 +88,25 @@ export class Terrain {
   maxUnder(poly: Point2[]) { let m = -Infinity; for (const [x, z] of poly) m = Math.max(m, this.heightAt(x, z)); return m; }
 
   /** Grid mesh for [x0,z0]-[x1,z1], skipping cells entirely inside `exclude` (the flat pad keeps its precise ground). */
-  mesh(bounds: [number, number, number, number], exclude?: (x: number, z: number) => boolean, step = 1, visualCarves:Point2[][]=[]) {
+  mesh(bounds: [number, number, number, number], exclude?: (x: number, z: number) => boolean, step = 1, visualCarves:Point2[][]=[], includeCell?: (x:number,z:number)=>boolean) {
     const { origin, cell, cols, rows } = this.meta, c = cell * step;
     const i0 = Math.max(0, Math.floor((bounds[0] - origin[0]) / cell)), i1 = Math.min(cols - 1, Math.ceil((bounds[2] - origin[0]) / cell));
     const j0 = Math.max(0, Math.floor((bounds[1] - origin[1]) / cell)), j1 = Math.min(rows - 1, Math.ceil((bounds[3] - origin[1]) / cell));
     const pos: number[] = [], idx: number[] = [], vid = new Map<number, number>(),cutters=surfaceCutters([...this.carves,...visualCarves]);
     const vert = (i: number, j: number) => {
-      const k = j * cols + i; let n = vid.get(k);
+      const subdivisions = step < 1 ? 1 / step : 1;
+      const k = (j * subdivisions) * (cols * subdivisions) + i * subdivisions; let n = vid.get(k);
       if (n === undefined) {
         n = pos.length / 3; vid.set(k, n);
         const x = origin[0] + i * cell, z = origin[1] + j * cell;
         // Inside the flat pad's box the DEM never dips below the ground plane (no millimetre hollows at the seam).
-        pos.push(x, this.vertexHeight(i,j), z);
+        pos.push(x, Number.isInteger(i) && Number.isInteger(j) ? this.vertexHeight(i,j) : this.heightAt(x,z), z);
       }
       return n;
     };
     for (let j = j0; j + step <= j1; j += step) for (let i = i0; i + step <= i1; i += step) {
       const x = origin[0] + i * cell, z = origin[1] + j * cell;
+      if (includeCell && !includeCell(x,z)) continue;
       if (exclude && exclude(x, z) && exclude(x + c, z) && exclude(x, z + c) && exclude(x + c, z + c)) continue;
       const a = vert(i, j), b = vert(i + step, j), d = vert(i, j + step), e = vert(i + step, j + step);
       const relevant=cutters.filter(cut=>cut.bounds[0]<x+c&&cut.bounds[2]>x&&cut.bounds[1]<z+c&&cut.bounds[3]>z);

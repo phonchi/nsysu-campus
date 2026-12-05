@@ -30,3 +30,26 @@ it('toggles the selected door, rejects stale state/out-of-range IDs, and cannot 
  expect(toggleDoorById(world,p,'missing').kind).toBe('none');
  expect(toggleDoorById(world,new Vector3(1.4,0,0),'b',1).kind).toBe('blocked');expect(b.target).toBe(1);
 });
+
+// v17 生活互動: amenity rows join the same ordered list as people, doors and landmark cards.
+import { Amenities } from '../src/walk/amenities';
+import { orderInteractions, revalidateInteraction, interactionPriority } from '../src/walk/interaction-choice';
+import { benchSeatSpec, SeatRegistry } from '../src/world/seats';
+it('amenity rows rank under people, quests and doors but above the landmark card, and revalidate by point',()=>{
+ const registry=new SeatRegistry({},(_x,_z,y)=>y,()=>0),seat=benchSeatSpec(0,0,0);
+ const amenities=new Amenities({say:()=>{},seats:()=>registry,ground:()=>0,pose:()=>{},poseTarget:()=>undefined});
+ amenities.register('g',[{id:'bench',kind:'sit',label:'坐下・長椅',position:seat.foot,seat,entry:{id:'sit:bench',kind:'sit',title:'校園長椅'}},
+  {id:'cart',kind:'order',label:'買咖啡・咖啡車',position:[0,1],radius:2.5,entry:{id:'order:coffee-cart',kind:'order',title:'長廊咖啡車'}}]);
+ const foot=new Vector3(0,0,.9),rows=amenities.candidates(foot).map(a=>({...a,distance:foot.distanceTo(a.point)}));
+ expect(rows.map(r=>[r.id,r.targetId,r.actionId])).toEqual(expect.arrayContaining([['amenity:g/bench','amenity:g/bench','sit'],['amenity:g/cart','amenity:g/cart','order']]));
+ const other=(id:string,priority:number)=>({id,targetId:id,actionId:id,label:id,priority,distance:5,point:foot,run:()=>{}});
+ // The quest rows carry the priorities the runtime gives them (interactionCandidates): tracked step, offer, active step.
+ const ordered=orderInteractions([...rows,other('landmark:IL',40),other('door:a',50),other('talk:a',interactionPriority.talk),other('history',45),
+  other('quest:tracked',interactionPriority.tracked),other('accept:new',interactionPriority.acceptable),other('quest:active',interactionPriority.active)]).map(r=>r.id);
+ expect(ordered).toEqual(['quest:tracked','accept:new','quest:active','talk:a','door:a','amenity:g/cart','history','amenity:g/bench','landmark:IL']);
+ for(const quest of [interactionPriority.tracked,interactionPriority.newlyUnlocked,interactionPriority.acceptable,interactionPriority.active])for(const row of rows)expect(row.priority).toBeLessThan(quest);
+ // A row shown a moment ago is only run while the same point still offers the same action.
+ const shown=rows.find(r=>r.actionId==='sit')!;expect(revalidateInteraction(rows,shown)?.id).toBe(shown.id);
+ registry.claim('amenity:g/bench','npc');
+ expect(revalidateInteraction(amenities.candidates(foot).map(a=>({...a,distance:0})),shown)).toBeUndefined();
+});

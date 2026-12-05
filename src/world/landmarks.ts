@@ -21,6 +21,8 @@ const HAMASEN_MODELS = {
   'hamasen-light-rail': ['hamasen-osm-1056803932', 'hamasen-osm-1247688196'],
   'hamasen-railway-museum': ['hamasen-osm-203342621', 'hamasen-osm-435657348'],
   'hamasen-gushan-school': ['osm-310010753', 'osm-1388408941'],
+  'hamasen-consulate-residence': ['osm-205060859', 'hamasen-osm-205060859'],
+  'hamasen-consulate-office': ['osm-263949136', 'hamasen-osm-263949136'],
   'hamasen-gushan-ferry': ['hamasen-osm-205060865', 'osm-205060865'],
 } as const;
 export const LANDMARK_IDS = ['admin', 'library', 'liberal-arts', 'tunnel', 'gate', 'seawall', 'yatsen-hall', 'gym', 'marine', 'activity-center', 'beach-house',
@@ -163,6 +165,23 @@ export function landmarkCollision(placements: Record<string, Placement>, collisi
   return group;
 }
 
+// The walking fog reaches full opacity before 700 m, even in daylight. Keep
+// these two small skyline landmarks distinguishable past the fog horizon.
+function keepConsulateSilhouette(material: T.MeshToonMaterial) {
+  const compile = material.onBeforeCompile.bind(material);
+  const toonKey = material.customProgramCacheKey();
+  material.customProgramCacheKey = () => toonKey + '-consulate-fog';
+  material.onBeforeCompile = (shader, renderer) => {
+    compile(shader, renderer);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>', `
+      #ifdef USE_FOG
+        vec3 consulateSurface = gl_FragColor.rgb;
+        #include <fog_fragment>
+        gl_FragColor.rgb = mix(consulateSurface, fogColor, min(fogFactor, 0.8));
+      #endif`);
+  };
+}
+
 export async function loadLandmarks(asset: (p: string) => string, placements: Record<string, Placement>, terrain?: Terrain): Promise<LoadedLandmarks> {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const display = new T.Group();
@@ -185,7 +204,10 @@ export async function loadLandmarks(asset: (p: string) => string, placements: Re
     root.traverse(o => {
       if (!(o instanceof T.Mesh)) return;
       o.castShadow = true; o.receiveShadow = true;
-      for (const m of [o.material].flat() as T.MeshToonMaterial[]) if (m.emissiveMap) { m.emissiveIntensity = 0; NIGHT_MATERIALS.add(m as never); }
+      for (const m of [o.material].flat() as T.MeshToonMaterial[]) {
+        if (m.emissiveMap) { m.emissiveIntensity = 0; NIGHT_MATERIALS.add(m as never); }
+        if (id.startsWith('hamasen-consulate-')) keepConsulateSilhouette(m);
+      }
     });
     const transforms = landmarkTransforms(id, p, ground);
     if (p.path && p.parts?.length) {

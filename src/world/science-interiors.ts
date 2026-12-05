@@ -4,7 +4,7 @@ import * as T from 'three';
 import { furnishScienceItem } from './science-interior-models';
 import type { WalkFloor, WalkRoom, Point2 } from '../walk-types';
 
-export type InteriorKind = 'sofa' | 'desk' | 'chair' | 'bookcase' | 'cabinet' | 'computer' | 'lecture-seat' | 'platform' | 'board' | 'screen' | 'counter' | 'table' | 'plant' | 'rug' | 'light' | 'tv' | 'coffee-table' | 'wall-panel' | 'wall-art' | 'desk-accessories' | 'shelf-plant' | 'sofa-back' | 'sofa-wing' | 'plush-cat';
+export type InteriorKind = 'sofa' | 'desk' | 'chair' | 'bookcase' | 'cabinet' | 'computer' | 'lecture-seat' | 'platform' | 'board' | 'screen' | 'counter' | 'table' | 'plant' | 'rug' | 'light' | 'tv' | 'coffee-table' | 'wall-panel' | 'wall-art' | 'desk-accessories' | 'shelf-plant' | 'sofa-back' | 'sofa-wing' | 'plush-cat' | 'shop-shelf' | 'fridge';
 export interface InteriorItem {
   id: string; kind: InteriorKind; x: number; z: number; y: number;
   w: number; d: number; h: number; turn: number; solid: boolean;
@@ -15,6 +15,9 @@ export interface InteriorLayout {
   seats: number; rows: number; highestPlatform: number; skipped?: string;
 }
 const LECTURES = new Set(['SC1005', 'SC1001', 'SC2001', 'SC3001']);
+/** Unnumbered rooms with a known use. 翠理商行（理百） is officially in the SC basement (總務處資產經營管理組);
+ * the exact room is not published, so the largest B1 room beside the central stair is used (示意). */
+export const SCIENCE_SHOP_ROOMS: Readonly<Record<string, string>> = { 'SC-B1-region-009': '翠理商行（理百）' };
 const unit = new T.BoxGeometry(1, 1, 1);
 const solidMaterial = new T.MeshBasicMaterial({color:'#35484c'});
 export const isDecoratedOffice = (code: string) => /^SC[23]002-[1-7]$/.test(code) || code === 'SC4010';
@@ -61,7 +64,8 @@ export function planScienceInterior(room: WalkRoom, floor: WalkFloor, scale: num
   const poly = room.polygon.map(([x, z]): Point2 => [x * scale, z * scale]);
   const code = room.code ?? '', layout: InteriorLayout = { roomId: room.id, code, floorId: floor.id, use: 'neutral', polygon: poly, items: [], exclusions: [...(floor.holes ?? []), ...(floor.verticalServices ?? []).map(s => s.polygon)].map(p => p.map(([x,z]): Point2 => [x*scale,z*scale])), protected: [], seats: 0, rows: 0, highestPlatform: 0 };
   if(room.kind==='restroom'){layout.use='restroom';return layout;}
-  if (!code || floor.level === 99 || !['room', 'room-candidate', 'restroom'].includes(room.kind)) { layout.skipped = '未編號、屋頂或非一般房間；保留原空間'; return layout; }
+  const shop = SCIENCE_SHOP_ROOMS[room.id];
+  if (!code && !shop || floor.level === 99 || !['room', 'room-candidate', 'restroom'].includes(room.kind)) { layout.skipped = '未編號、屋頂或非一般房間；保留原空間'; return layout; }
   const xs = poly.map(p => p[0]), zs = poly.map(p => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs), W = x1 - x0, D = z1 - z0;
   const portals = floor.access?.portals.filter(p => p.roomIds.includes(room.id)) ?? [];
   for (const p of portals) {
@@ -82,7 +86,15 @@ export function planScienceInterior(room: WalkRoom, floor: WalkFloor, scale: num
   const desk = (x: number, z: number, computer = false, turn = 0, w = 1.45) => add(computer ? 'computer' : 'desk', x, z, w, .72, computer ? 1.25 : .78, turn);
   const chair = (x: number, z: number, turn = 0) => add('chair', x, z, .48, .52, .9, turn);
   const shelf = (x: number, z: number, turn = 0, w = 1.2) => add('bookcase', x, z, w, .34, 1.95, turn);
-  if (LECTURES.has(code)) {
+  if (shop) {
+    layout.use = 'campus-shop';
+    // Drinks coolers line the back wall, gondolas run front-to-back, the till faces the door.
+    for (let x = x1 - 1; x > x1 - 6.5; x -= 1.1) add('fridge', x, z0 + .55, 1, .7, 1.95);
+    for (let x = x0 + 1.6; x < x1 - 1.5; x += 2.3) add('shop-shelf', x, (z0 + z1) / 2 - .2, 3, .9, 1.45, 1);
+    const door = portals[0] ? (portals[0].perRoomPosition?.[room.id] ?? portals[0].position) : [(x0 + x1) / 2 / scale, z1 / scale];
+    for (const dx of [2.3, -2.3, 3.4, -3.4]) if (add('counter', door[0] * scale + dx, z1 - 1.1, 2, .7, 1.05)) break;
+    add('cabinet', x0 + .65, z0 + .5, .9, .5, 1.6);
+  } else if (LECTURES.has(code)) {
     layout.use = 'tiered-lecture';
     // SC1005 is an elongated conference hall: teach across its short end.
     const swap = code === 'SC1005', width = swap ? D : W, depth = swap ? W : D;

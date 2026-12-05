@@ -276,5 +276,26 @@
   ],
   "yaw": 1.5708,
   "note": "鼓山輪渡站"
+ },
+ "hamasen-consulate-residence": {
+  "osmId": 205060859,
+  "centroid": [
+   49.87,
+   851.9
+  ],
+  "yaw": -0.4547,
+  "note": "打狗英國領事官邸",
+  "elevation": 25.4,
+  "footings": false
+ },
+ "hamasen-consulate-office": {
+  "osmId": 263949136,
+  "centroid": [
+   87.88,
+   959.87
+  ],
+  "yaw": 0.207,
+  "note": "打狗英國領事館山下辦公室",
+  "footings": false
  }
 }

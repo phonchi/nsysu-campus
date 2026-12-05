@@ -203,6 +203,8 @@ export async function addProps(parent: T.Object3D, spots: PropSpot[], asset: (p:
   for (const g of geos.values()) g.dispose();
   // Failed assets never leave invisible collision behind. Runtime registers these once loaded.
   group.userData.obstacles = propObstacles(spots.filter(s => geos.has(s.kind)), ground);
+  // The props that are really in the scene, for interactions that belong to them (v17 amenities).
+  group.userData.spots = spots.filter(s => geos.has(s.kind));
   return group;
 }
 
@@ -211,15 +213,15 @@ export async function addSeatProps(parent:T.Object3D,seats:import('./seats').Sea
  const {calibratedBenchOffset}=await import('./seats');
  const spots:PropSpot[]=[],obstacles:Obstacle[]=[];
  for(const id of Object.keys(seats.specs)){
-  const seat=seats.get(id);if(!seat)continue;const spec=seat.spec,scale=spec.prop.scale??1;
+  const seat=seats.get(id);if(!seat?.spec.prop)continue;const spec=seat.spec,prop=seat.spec.prop,scale=prop.scale??1;
   const offset=calibratedBenchOffset(spec).applyAxisAngle(new T.Vector3(0,1,0),spec.yaw),p=seat.foot.clone().add(offset);
   p.y+=spec.surfaceHeight-.475*scale;
-  const yaw=spec.yaw+spec.prop.yaw;spots.push({kind:'bench',x:p.x,z:p.z,y:p.y,ry:yaw,s:scale});
+  const yaw=spec.yaw+prop.yaw;spots.push({kind:'bench',x:p.x,z:p.z,y:p.y,ry:yaw,s:scale});
   for(const [part,y,z,h,d]of [['board',.45,0,.05,.36],['back',.69,-.25,.36,.08]] as const){
    const center=new T.Vector3(0,y*scale,z*scale).applyAxisAngle(new T.Vector3(0,1,0),yaw).add(p);
    obstacles.push({id:`seat:${id}:${part}`,shape:'box',center:center.toArray(),half:[.9*scale,h*scale/2,d*scale/2],yaw});
   }
  }
  const group=await addProps(parent,spots,asset,()=>0,alive);group.name='Registered seats (v11)';
- group.userData.obstacles=group.children.length?obstacles:[];group.userData.seatIds=group.children.length?Object.keys(seats.specs).filter(id=>seats.get(id)):[];return group;
+ group.userData.obstacles=group.children.length?obstacles:[];group.userData.seatIds=group.children.length?Object.keys(seats.specs).filter(id=>seats.get(id)?.spec.prop):[];return group;
 }

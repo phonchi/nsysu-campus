@@ -2,6 +2,8 @@
  * Run npm run map:build after updating these inputs. */
 import fs from 'node:fs';
 import * as T from 'three';
+import { SHAOCHUAN_BRIDGE, SHAOCHUAN_ROADS } from '../src/world/shaochuan';
+import { bridgeWidth, mappedOsmWays } from '../src/world/shaochuan-ground';
 import { buildingFrame } from '../src/walk-world';
 import { WALK_BUILDING_IDS } from '../src/walk-nav';
 import type { CampusStructure, WalkBuilding } from '../src/walk-types';
@@ -53,7 +55,11 @@ for (const b of structure.context.background) {
 if (seaCenter?.footprint) {
   buildings.push({ id: seaCenter.id, name: seaCenter.name, kind: 'scenic', walkable: false, polygon: mapPolygon(seaCenter.footprint) });
 }
-const roads = structure.context.roads.map(r => ({ kind: r.kind, width: r.width, points: r.points.map(([x, z]) => [r1(x), r1(z)] as P) }));
+// These context ways already include the portion south of the old play bounds.
+const mappedWays=mappedOsmWays(structure.context.roads);
+const pocketRoads=SHAOCHUAN_ROADS.filter(r=>!mappedWays.has(r.id));
+const roads=[...structure.context.roads,...pocketRoads,{kind:'cycleway',width:bridgeWidth,points:SHAOCHUAN_BRIDGE}]
+  .map(r=>({kind:r.kind,width:r.width,points:mapPolygon(r.points)}));
 const water = structure.context.water.map(w => ({ kind: w.kind, points: w.points.map(([x, z]) => [r1(x), r1(z)] as P) }));
 const sport = structure.context.sport.map(s => ({ kind: s.kind, polygon: s.polygon.map(([x, z]) => [r1(x), r1(z)] as P) }));
 const hamasenPlaces: HamasenMapPlace[] = Object.entries(info.buildings).flatMap(([id, { name, kind, category, poi }]) =>
