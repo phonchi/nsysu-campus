@@ -6,7 +6,8 @@ import type { WalkWorld, WorldFloor } from './walk-world';
 import { CAMPUS_GROUND, drape } from './walk-world';
 import { GROUND_Y, PLAY_BOUNDS, inPolygon, type Terrain } from './world/terrain';
 import { buildRoadLayers, buildCrosswalkGeometry, roadRibbon } from './world/road-surface';
-import type { CampusStructure, Point2 } from './walk-types';
+import type { CampusStructure, ContextRoad, Point2 } from './walk-types';
+import { carriagewayLine, corridorOf, kerbOffset } from './world/hamasen-corridor';
 import { buildTrees, familyFor, assignTreeYaw, filterTreeSpots, type TreeBore, type TreeSpot } from './render/foliage';
 import { groundMask, lawnMaterial, setLawnMask } from './render/ground';
 import { seaMaterial } from './render/sea';
@@ -166,18 +167,21 @@ export function decorateCampus(world:WalkWorld,structure:CampusStructure,terrain
  for(const l of [...structure.context.landmarks,...structure.context.background])occ.polygon(l.polygon,2.5);
  for(const polygon of (world.display.userData.sportsPolygons??[]) as Point2[][])occ.polygon(polygon,.5,5);
  const roads=structure.context.roads.filter(r=>!r.tunnel&&r.points.length>=2);
- for(const r of roads)occ.line(r.points,r.width/2+1.2,3);
+ // Between the surveyed kerbs, which need not be centred on the mapped line.
+ for(const r of roads)occ.line(carriagewayLine(r),r.width/2+1.2,3);
  const inHamasen=(x:number,z:number)=>!!city&&inside([x,z],city.polygon);
  let cityOcc:Occupancy|undefined;
  if(city?.polygon.length){
   const xs=city.polygon.map(p=>p[0]),zs=city.polygon.map(p=>p[1]);
   cityOcc=new Occupancy(Math.min(...xs),Math.min(...zs),Math.max(...xs),Math.max(...zs));
   for(const {building} of han)cityOcc.polygon(building.polygon);
-  for(const r of roads)cityOcc.line(r.points,r.width/2);
+  for(const r of roads)cityOcc.line(carriagewayLine(r),r.width/2);
  }
  occ.polygon(BEACH_POLYGON,0,4);
  // Lawn: worn bands by paths and buildings, and the free-lawn mask for grass tufts (render/ground.ts).
- const mask=groundMask(occ.grid,occ.nx,occ.nz,occ.x0,occ.z0,occ.cell),free=mask.free;mask.free=(x,z)=>free(x,z)&&!inHamasen(x,z)&&allowed(x,z,.6);world.display.userData.groundMask=mask;
+ // Inside the district only its surveyed lawns (parks, the rail lawn, school ground) grow tufts.
+ const cityLawns=(city?.ground??[]).filter(g=>g.kind==='grass').map(g=>g.polygon);
+ const mask=groundMask(occ.grid,occ.nx,occ.nz,occ.x0,occ.z0,occ.cell),free=mask.free;mask.free=(x,z)=>(inHamasen(x,z)?cityLawns.some(p=>inside([x,z],p))&&cityOcc?.at(x,z)===0:free(x,z))&&allowed(x,z,.6);world.display.userData.groundMask=mask;
  world.display.userData.occupancy=cityOcc?{at:(x:number,z:number)=>inHamasen(x,z)?cityOcc.at(x,z):occ.at(x,z)}:occ;
  { const lawn=cache.get('ground');if(lawn){setLawnMask(lawn,mask);if(city&&terrain)tintHamasenGround(lawn,city,terrain);} }
  // Roads (OSM): asphalt with lane markings; footways as paving.
@@ -206,7 +210,9 @@ export function decorateCampus(world:WalkWorld,structure:CampusStructure,terrain
    const mesh=new T.Mesh(layer.base,layer.foot?roadMats.foot:materials.base);
    mesh.name='Road surface '+layer.id;mesh.receiveShadow=true;batch.add(mesh);
    if(layer.markings?.attributes.position.count){
-    const marking=new T.Mesh(layer.markings,road.width>=7?materials.main:materials.side);
+    // Surveyed streets say whether they carry a centre line; the rest keep the width rule.
+    const painted=corridorOf(road).marking;
+    const marking=new T.Mesh(layer.markings,(painted?painted==='centre':road.width>=7)?materials.main:materials.side);
     marking.name='Road markings '+layer.id;marking.receiveShadow=true;batch.add(marking);
    }
   }
@@ -269,8 +275,10 @@ export function decorateCampus(world:WalkWorld,structure:CampusStructure,terrain
  // Keep the arrival view and story gems clear of trunks and crowns.
  occ.polygon([[world.spawn.x-14,world.spawn.z-14],[world.spawn.x+14,world.spawn.z-14],[world.spawn.x+14,world.spawn.z+14],[world.spawn.x-14,world.spawn.z+14]],0,5);
  let streetIndex=0;const addTree=(x:number,z:number,s:number,y=0,kind:'street'|'lawn'='lawn')=>{if(trees.length<4200&&allowed(x,z,4*s))trees.push({x,z,s,y,kind,i:kind==='street'?streetIndex++:0});};
- for(const r of roads.filter(r=>!footKinds.includes(r.kind)&&r.width>=6))for(let j=1;j<r.points.length;j++){const a=r.points[j-1],b=r.points[j],L=Math.hypot(b[0]-a[0],b[1]-a[1]),ux=(b[0]-a[0])/L,uz=(b[1]-a[1])/L;
-  for(let t=4;t<L;t+=9)for(const side of [-1,1]){const off=r.width/2+2.6,x=a[0]+ux*t-uz*off*side,z=a[1]+uz*t+ux*off*side;if(x<gx0+2||x>gx1-2||z<gz0+2||z>gz1-2)continue;
+ // A surveyed street lines up trees and lamps when it has painted lines; unsurveyed roads keep the 6 m rule.
+ const lined=(r:ContextRoad)=>{const painted=corridorOf(r).marking;return painted?painted!=='none':r.width>=6;};
+ for(const r of roads.filter(r=>!footKinds.includes(r.kind)&&lined(r)))for(let j=1;j<r.points.length;j++){const a=r.points[j-1],b=r.points[j],L=Math.hypot(b[0]-a[0],b[1]-a[1]),ux=(b[0]-a[0])/L,uz=(b[1]-a[1])/L;
+  for(let t=4;t<L;t+=9)for(const side of [-1,1]){const off=kerbOffset(r,side)+2.6,x=a[0]+ux*t-uz*off*side,z=a[1]+uz*t+ux*off*side;if(x<gx0+2||x>gx1-2||z<gz0+2||z>gz1-2)continue;
    if(x<-170&&occ.at(x,z)===0&&allowed(x,z,4)){palms.push({x,z,s:.9+rand()*.3});continue;}if(occ.free(x,z,1.2))addTree(x,z,.85+rand()*.3,0,'street');}}
  for(let z=gz0+4;z<gz1-4;z+=7)for(let x=gx0+4;x<gx1-4;x+=7){const jx=x+(rand()-.5)*5,jz=z+(rand()-.5)*5;
   const campusCore=jx>-200&&jx<170&&jz>-210&&jz<260;if(campusCore&&rand()>.42)continue;if(occ.free(jx,jz,2))addTree(jx,jz,.9+rand()*.5);}
@@ -303,8 +311,8 @@ hillCrowns.forEach((p,i)=>tint(instances(art,crownGeo,crownMats[i],p,'Hill tree 
  instances(art,trunkGeo,solid(PALETTE.palmTrunk),palmTrunk,'Palm trunks');instances(art,leafGeo,solid(PALETTE.palmLeaf,.85,{flatShading:true}),palmLeaf,'Palm fronds');
  // Street furniture: lamps every 25 m, benches and bike racks near building entrances.
  const lampPole:Piece[]=[],lampHead:Piece[]=[],benches:Piece[]=[],racks:Piece[]=[],bins:Piece[]=[];
- for(const r of roads.filter(r=>!footKinds.includes(r.kind)&&r.width>=6))for(let j=1;j<r.points.length;j++){const a=r.points[j-1],b=r.points[j],L=Math.hypot(b[0]-a[0],b[1]-a[1]),ux=(b[0]-a[0])/L,uz=(b[1]-a[1])/L;
-  for(let t=12;t<L;t+=25){const off=r.width/2+1.1,x=a[0]+ux*t+uz*off,z=a[1]+uz*t-ux*off;if(!allowed(x,z,.6)||occ.at(x,z)===1||x<gx0||x>gx1)continue;lampPole.push(piece(x,2.3,z,.12,4.6,.12));lampHead.push(piece(x,4.65,z,.5,.28,.5));}}
+ for(const r of roads.filter(r=>!footKinds.includes(r.kind)&&lined(r)))for(let j=1;j<r.points.length;j++){const a=r.points[j-1],b=r.points[j],L=Math.hypot(b[0]-a[0],b[1]-a[1]),ux=(b[0]-a[0])/L,uz=(b[1]-a[1])/L;
+  for(let t=12;t<L;t+=25){const off=kerbOffset(r,-1)+1.1,x=a[0]+ux*t+uz*off,z=a[1]+uz*t-ux*off;if(!allowed(x,z,.6)||occ.at(x,z)===1||x<gx0||x>gx1)continue;lampPole.push(piece(x,2.3,z,.12,4.6,.12));lampHead.push(piece(x,4.65,z,.5,.28,.5));}}
  for(const [x,z] of city?.streetLights??[])if(inHamasen(x,z)&&cityOcc?.at(x,z)!==1&&allowed(x,z,.15)){lampPole.push(piece(x,2.7,z,.11,5.4,.12));lampHead.push(piece(x,5.43,z,.52,.19,.29));}
  for(const floor of world.floors){if(floor.data.level!==1||!floor.data.access?.entry)continue;const frame=world.frames.get(floor.buildingId)!,e=floor.data.access.entry;const p=new T.Vector3(e[0],0,e[1]).applyMatrix4(frame);
   for(const [dx,dz,kind] of [[3,2.5,'bench'],[-3,2.5,'rack'],[4.5,-1,'bin']] as const){const x=p.x+dx,z=p.z+dz;if(!allowed(x,z,2)||occ.at(x,z)===1&&kind!=='bin')continue;

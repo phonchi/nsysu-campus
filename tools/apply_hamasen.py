@@ -23,7 +23,8 @@ from shapely.strtree import STRtree
 
 from build_campus_structure import project
 from build_outdoor_graph import Terrain, densify
-from hamasen_infill import SHOP_STREETS, fill_streets, landmark_polygons
+from hamasen_corridors import corridor_road_records, limit_street_walls, legacy_margin, outside_road_sections, road_surface
+from hamasen_infill import fill_streets, landmark_polygons, reviewed_footprint
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,6 +35,7 @@ FACADES = ROOT/'data/sources/hamasen/facades.json'
 POIS = ROOT/'data/sources/hamasen/pois.json'
 SHOPFRONTS = ROOT/'data/sources/hamasen/shopfronts.json'
 INFILL = ROOT/'data/sources/hamasen/street-infill.json'
+AERIAL_REVIEW = INFILL.with_name('aerial-review.json')
 STRUCTURE = WALK/'campus-structure.json'
 GRAPH = WALK/'outdoor-graph.json'
 PLAY_AREA = box(190, 100, 1000, 744)
@@ -47,8 +49,6 @@ SOUTH_EXTENSION = Polygon([(323,634), (346,686), (346,744), (795,744), (795,735)
 DISTRICT = ORIGINAL_DISTRICT.union(SOUTH_EXTENSION)
 INNER_PLAY = PLAY_AREA.buffer(-1.01)
 SOUTH_BUILDING_CLIP = box(191.01,101.01,998.99,744)
-MAIN_STREETS = {'臨海一路', '臨海二路', '鼓山一路', '濱海一路', '濱海二路'}
-ARCADE_STREETS = {'臨海一路', '臨海二路', '鼓山一路', '濱海一路', '濱海二路', '麗雄街', '鼓元街', '鼓波街'}
 TEMPLE_PLAZA = 203577800
 EXIT_WAYS = {310011987: 1, 303165537: 2}
 STOP_WAYS = {'hamasen-orange-stop': 249154068, 'hamasen-campus-stop': 239205291}
@@ -101,8 +101,11 @@ def snapshot_from_xml(path, retrieved_at):
     points = {str(oid): {'ll': coord(node), 'tags': tags(node, {'name', 'railway', 'highway', 'ref', 'entrance'})}
               for oid, node in nodes.items() if oid in POINT_IDS}
     context_points = {'trees': [], 'streetLights': []}
+    rail_crossings = []
     for oid, node in sorted(nodes.items()):
-        info = tags(node, {'natural', 'highway'})
+        info = tags(node, {'natural', 'highway', 'railway'})
+        if info.get('railway') in {'crossing', 'level_crossing'}:
+            rail_crossings.append({'osmId':oid, 'railway':info['railway'], 'll':coord(node)})
         key = 'trees' if info.get('natural') == 'tree' else 'streetLights' if info.get('highway') == 'street_lamp' else None
         if key and DISTRICT.covers(Point(project(*coord(node)))):
             context_points[key].append({'osmId': oid, 'll': coord(node)})
@@ -110,11 +113,12 @@ def snapshot_from_xml(path, retrieved_at):
     lines = {}
     for way in root.iterfind('way'):
         oid = int(way.attrib['id'])
-        info = tags(way, WAY_TAGS)
+        info = tags(way, WAY_TAGS | {'light_rail', 'public_transport'})
         ll = [coord(nodes[int(nd.attrib['ref'])]) for nd in way.iterfind('nd')]
         lines[oid] = ll
         if not ('building' in info or 'building:part' in info or info.get('highway') in STREET_WIDTHS
-                or info.get('railway') in RAIL_KINDS or ground_kind(info)):
+                or info.get('railway') in RAIL_KINDS or ground_kind(info)
+                or (info.get('light_rail') == 'yes' and 'platform' in (info.get('railway'), info.get('public_transport')))):
             continue
         ways.append({'id': oid, 'tags': info, 'll': ll})
     relations = []
@@ -134,7 +138,7 @@ def snapshot_from_xml(path, retrieved_at):
                        'license': 'ODbL 1.0 © OpenStreetMap contributors',
                        'licenseUrl': 'https://www.openstreetmap.org/copyright'},
             'points': points, 'ways': sorted(ways, key=lambda w: w['id']),
-            'relations': sorted(relations, key=lambda r: r['id']), 'contextPoints': context_points}
+            'relations': sorted(relations, key=lambda r: r['id']), 'contextPoints': context_points, 'railCrossings':rail_crossings}
 
 
 def coords(way):
@@ -166,20 +170,22 @@ def underground(info):
 
 
 def street_margin(road):
-    sidewalk = road.get('sidewalk')
-    return 1.35 if road['name'] in MAIN_STREETS or bool(sidewalk and sidewalk not in {'no', 'none', 'separate'}) else .42
+    return legacy_margin(road)
 
 
 def temple_plaza(data):
     return Polygon(rounded(coords(next(way for way in data['ways'] if way['id'] == TEMPLE_PLAZA))))
 
 
-def street_reserve(roads, plaza, *, tolerance=.025):
-    return unary_union([plaza.buffer(tolerance), *(
-        LineString(road['points']).buffer(road['width']/2+street_margin(road), cap_style='flat', join_style='mitre')
+def street_reserve(roads, plaza=None, *, tolerance=.025):
+    surfaces = [
+        road_surface(road, sidewalk=not road.get('arcadeSidewalk'))
         .buffer(tolerance, join_style='mitre')
         for road, _, _ in roads if not road['bridge'] and road['osmId'] != TEMPLE_PLAZA
-    )])
+    ]
+    if plaza is not None:
+        surfaces.append(plaza.buffer(tolerance))
+    return unary_union(surfaces)
 
 
 def set_back(poly, reserve):
@@ -195,11 +201,63 @@ def set_back(poly, reserve):
                 yield candidate
 
 
-def setback_records(records, reserve):
-    for oid, info, poly, kind, index in records:
-        pieces = [poly] if kind != 'overture' and oid in MODEL_WAYS else set_back(poly, reserve)
-        for part_index, piece in enumerate(pieces):
-            yield oid, info, piece, kind, index+10000*part_index
+def effective_exclusions(review, osm_records):
+    allowed = [poly for oid, _, poly, _, _ in osm_records if oid in MODEL_WAYS or oid in EXIT_WAYS]
+    allowed.extend(landmark_polygons(ROOT, margin=0, include_pads=False))
+    zones = unary_union([Polygon(entry['polygon']) for entry in review['exclusions']])
+    return zones.difference(unary_union(allowed))
+
+
+def osm_exclusion_check(model_id, poly, exclusions):
+    area = poly.intersection(exclusions).area
+    if area > .5:
+        raise ValueError(f'{model_id}: OSM footprint overlaps aerial exclusion by {area:.3f} m²')
+
+
+def osm_output_id(oid, kind, index=0):
+    stem = 'hamasen-osm-relation-' if kind == 'relation' else 'hamasen-osm-'
+    return f'{stem}{oid}' + (f'-{index}' if index else '')
+
+
+def check_osm_loss(model_id, original, result, pins, report):
+    lost = original.difference(result).area if result is not None else original.area
+    if model_id in pins and (result is None or lost > 2 or lost > .05*original.area):
+        raise ValueError(f'{model_id}: pinned OSM footprint lost {lost:.3f} of {original.area:.3f} m² after setback')
+    if result is None or lost > .005:
+        table = 'omitted' if result is None else 'clipped'
+        report[table][model_id] = {'reason':'road-setback', 'beforeM2':round(original.area, 3),
+                                   'afterM2':round(result.area, 3) if result is not None else 0}
+
+
+def match_osm_pieces(previous, current):
+    """Keep historical part numbers by shared footprint when setback changes their sizes."""
+    overlaps = [(a.intersection(b).area, i, j)
+                for i, a in enumerate(previous) for j, b in enumerate(current)]
+    matched = {}
+    assigned = set()
+    for area, i, j in sorted(overlaps, key=lambda item: (-item[0], item[1], item[2])):
+        if area > 0 and i not in matched and j not in assigned:
+            matched[i] = current[j]
+            assigned.add(j)
+    next_index = len(previous)
+    for j, piece in enumerate(current):
+        if j not in assigned:
+            matched[next_index] = piece
+            next_index += 1
+    return matched
+
+
+def legacy_street_reserve(roads, plaza):
+    # R1 reviewed the v14 setback pieces, including its filtering of narrow fragments.
+    # Keep this source reference independent of subsequently measured corridor widths.
+    geometries = [plaza.buffer(.025)]
+    for road, tags, _ in roads:
+        if road['bridge'] or road['osmId'] == TEMPLE_PLAZA:
+            continue
+        width = number(tags.get('width')) or STREET_WIDTHS[road['kind']]
+        strip = LineString(road['points']).buffer(width/2+street_margin(road), cap_style='flat', join_style='mitre')
+        geometries.append(strip.buffer(.025, join_style='mitre'))
+    return unary_union(geometries)
 
 
 def playable_building(poly):
@@ -286,15 +344,25 @@ def frontage_options(model, street_tree, street_records, occupied_tree, footprin
             continue
         tx, tz = dx/length, dz/length
         nx, nz = winding*tz, -winding*tx
-        width = min(12.4 if model['id']=='hamasen-osm-310901110' and edge==2 else 6.2, length-.65)
+        width = min(12.4 if model['id']=='hamasen-osm-310901110' else 6.2, length-.65)
         pad = width/2 + .30
         projection = length/2 if reference is None else (reference.x-a[0])*tx + (reference.y-a[1])*tz
         along = max(pad, min(length-pad, projection))
         for center in dict.fromkeys((along, length/2, pad, length-pad)):
             x, z = a[0]+tx*center, a[1]+tz*center
             door = Point(x, z)
-            for i in sorted(street_tree.query(door.buffer(26))):
-                road, line = street_records[int(i)]
+            # A change in surveyed width splits one street into several records.
+            # Only its closest subsegment supplies a frontage projection.
+            nearest = {}
+            for idx in street_tree.query(door.buffer(26)):
+                i = int(idx)
+                road, line = street_records[i]
+                source_id = road.get('sourceRoadId', road['id'])
+                rank = (line.distance(door), i)
+                if source_id not in nearest or rank < nearest[source_id]:
+                    nearest[source_id] = rank
+            for _, i in sorted(nearest.values()):
+                road, line = street_records[i]
                 target = line.interpolate(line.project(door))
                 vx, vz = target.x-x, target.y-z
                 distance = math.hypot(vx, vz)
@@ -338,15 +406,14 @@ def arcade_edges(model):
 
 
 def arcade_depth(model, edge, road, existing=(), *, min_length=2.8, min_back_ratio=.34, depths=None):
-    ice_corner = model['id'] == 'hamasen-osm-310901110' and road['name'] == '延平街' and existing
-    if (road['name'] not in ARCADE_STREETS and not ice_corner) or model['storeys'] < 2:
+    if model['storeys'] < 2:
         return None
     length, at = frontage_frame(model, edge)
     if length < min_length:
         return None
     footprint = Polygon(model['polygon'], model.get('holes', []))
     previous = [arcade_strip(model, e, d, pad_u=.08) for e, d in existing]
-    preferred = 2.40 if road['name'] in MAIN_STREETS else 2.20
+    preferred = 2.40 if road.get('use') in {'mixed','commercial'} else 2.20
     candidates = depths or (preferred, 2.10, 1.95, 1.80)
     for depth in candidates:
         end = min(1.0, length*.20)
@@ -366,90 +433,118 @@ def arcade_depth(model, edge, road, existing=(), *, min_length=2.8, min_back_rat
     return None
 
 
-def style_frontage(model, options, preferred_edge=None):
+def style_frontage(model, options, record, preferred_edge=None):
     if not options:
         return
     if preferred_edge is not None:
         options = sorted(options, key=lambda option: option[1] != preferred_edge)
-    _, edge, _, _, _, normal, road, _ = options[0]
-    front = model['frontage'] = {'edge':edge, 'commercial':road['name'] in (MAIN_STREETS | SHOP_STREETS)}
-    primary = arcade_depth(model, edge, road)
+    main = options[0]
+    observed = record.get('arcade', {})
+    depths = (observed['depth'],) if observed.get('present') and observed.get('depth') else None
+    if depths:
+        # A clipped street face can begin with a short bevel. Use its adjoining
+        # full-length span for the documented ground-floor arcade.
+        main = next((opt for opt in options if opt[6]['name'] == main[6]['name']
+                     and sum(a*b for a,b in zip(opt[5],main[5])) > .85
+                     and arcade_depth(model, opt[1], opt[6], depths=depths)), main)
+    _, edge, _, _, _, normal, road, _ = main
+    commercial = record.get('commercial')
+    front = model['frontage'] = {'edge':edge, 'roadId':road['id'],
+                                 'commercial':road.get('use') in {'mixed','commercial'} if commercial is None else commercial}
+    override = record.get('arcadeStyle')
+    if override == 'none':
+        return
+    if override == 'arched':
+        from urllib.parse import unquote, urlsplit
+        # Accept a linked facade photograph or a page explicitly documented as
+        # photographic evidence. An orthophoto alone cannot identify an arch.
+        sources = record.get('source', [])
+        sources = [sources] if isinstance(sources, str) else sources
+        photos = [s for s in sources if isinstance(s, str) and s.startswith(('http://','https://'))
+                  and unquote(urlsplit(s).path).lower().endswith(('.jpg','.jpeg','.webp','.png'))]
+        if record.get('confidence') != 'verified' or not (photos or (record.get('storeysBasis') == 'photo' and sources)):
+            raise ValueError(f"{model['id']}: arched frontage requires a verified building-specific photograph")
+    main_arcade = {**road['arcade'], **observed}
+    primary = arcade_depth(model, edge, road, depths=depths) if main_arcade.get('present') else None
     active = []
+    material = None
     if primary:
         front['arcadeDepth'] = primary
-        front['arcadeStyle'] = 'arched' if road['name'] in {'臨海二路', '鼓山一路'} else 'flat'
+        material = main_arcade
         active.append((edge, primary))
     # Corner edge: allow cutting an arcade on a cross-street even when the primary edge faces a non-arcade alley.
     candidates = [option for option in options
                   if option[1] != edge and option[3] >= 2.6 and option[6]['name']
                   and option[6]['name'] != road['name']
                   and abs(sum(a*b for a,b in zip(normal,option[5]))) < .55]
+    ring = model['polygon']
+    main_ends = (ring[edge], ring[(edge+1) % len(ring)])
     for _, side, _, _, _, _, side_road, _ in candidates:
-        front.setdefault('cornerEdge', side)
-        if (side-edge) % len(model['polygon']) in {1, len(model['polygon'])-1}:
-            if depth := arcade_depth(model, side, side_road, active, min_length=2.4, min_back_ratio=.26):
-                front.update(cornerEdge=side, cornerArcadeDepth=depth)
-                if 'arcadeStyle' not in front:
-                    front['arcadeStyle'] = 'arched' if side_road['name'] in {'臨海二路', '鼓山一路'} else 'flat'
+        if 'cornerEdge' not in front:
+            front.update(cornerEdge=side, cornerRoadId=side_road['id'])
+        if observed.get('present') is False:
+            return
+        # Setback clipping can insert a short bevel between the two corner faces.
+        side_ends = (ring[side], ring[(side+1) % len(ring)])
+        if depths or min(math.dist(a,b) for a in main_ends for b in side_ends) <= .15:
+            if (observed.get('present', side_road['arcade'].get('present')) and
+                    (depth := arcade_depth(model, side, side_road, active, min_length=2.4, min_back_ratio=.26, depths=depths))):
+                front.update(cornerEdge=side, cornerArcadeDepth=depth, cornerRoadId=side_road['id'])
+                if material is None:
+                    material = side_road['arcade']
                 active.append((side, depth))
                 break
-    # Multi-edge / stepped facades: also cut additional street-facing edges along ARCADE_STREETS.
+    # A stepped facade can have another frontage on the same corridor or a cross-street.
     seen_edges = {e for e, _ in active} | {edge}
     if 'cornerEdge' in front and 'cornerArcadeDepth' in front:
         seen_edges.add(front['cornerEdge'])
     extras = []
-    for _, ex_edge, _, _, _, _, ex_road, _ in options:
-        if ex_edge in seen_edges or ex_road['name'] not in ARCADE_STREETS:
+    for _, ex_edge, _, _, _, _, ex_road, _ in ([] if observed else options):
+        if ex_edge in seen_edges or not ex_road['arcade'].get('present'):
             continue
         if depth := arcade_depth(model, ex_edge, ex_road, active, min_length=2.0, min_back_ratio=.24):
-            extras.append({'edge': ex_edge, 'depth': depth})
+            extras.append({'edge': ex_edge, 'depth': depth, 'roadId':ex_road['id']})
             active.append((ex_edge, depth))
             seen_edges.add(ex_edge)
+            if material is None:
+                material = ex_road['arcade']
     if extras:
         front['extraArcadeEdges'] = extras
+    if material is not None:
+        street_style = material.get('style', 'flat')
+        # An arched street profile alone is insufficient evidence for an individual arch.
+        front['arcadeStyle'] = override or ('flat' if street_style == 'arched' else street_style)
+        if material.get('column'):
+            front['arcadeColumn'] = material['column']
+        if material.get('finish'):
+            front['arcadeFinish'] = material['finish']
 
 
 def _set_arcade_edge_depth(model, edge, depth):
-    front = model.setdefault('frontage', {'edge': edge, 'commercial': True})
-    if front.get('edge') == edge:
+    front = model['frontage']
+    if front.get('edge') == edge and front.get('arcadeDepth'):
         front['arcadeDepth'] = depth
-    elif front.get('cornerEdge') == edge:
+    elif front.get('cornerEdge') == edge and front.get('cornerArcadeDepth'):
         front['cornerArcadeDepth'] = depth
     else:
-        extras = front.setdefault('extraArcadeEdges', [])
-        for item in extras:
-            if item['edge'] == edge:
-                item['depth'] = depth
-                return
-        extras.append({'edge': edge, 'depth': depth})
-    front.setdefault('arcadeStyle', 'flat')
+        item = next(item for item in front['extraArcadeEdges'] if item['edge'] == edge)
+        item['depth'] = depth
 
 
 def _try_clear_point(model, probe_pt):
     """Deepen or add an arcade cut on `model` so `probe_pt` is clear of its ground-floor solid."""
     if model.get('visualOnly') or model.get('osmId') in MODEL_WAYS:
         return False
-    if model.get('facade') not in {'residential', 'commercial', 'shophouse'}:
+    if model['storeys'] < 2 or model.get('facade') not in {'residential', 'commercial', 'shophouse'}:
         return False
     poly = model['polygon']
     footprint = Polygon(poly, model.get('holes', []))
     if not ground_footprint(model).buffer(.02).covers(probe_pt):
         return False
-    orig_storeys = model['storeys']
-    orig_height = model.get('heightM')
-    if model['storeys'] < 2:
-        model['storeys'] = 2
-        model['heightM'] = max(model.get('heightM') or 0, 6.5)
-    # Candidate polygon edges sorted by proximity to the blocked probe point.
-    scored = []
-    for i in range(len(poly)):
-        a, b = poly[i], poly[(i+1) % len(poly)]
-        if math.dist(a, b) < 1.85:
-            continue
-        scored.append((LineString([a, b]).distance(probe_pt), i))
-    scored.sort()
     existing = dict(arcade_edges(model))
-    for dist, edge in scored[:4]:
+    # Deepen an existing opening without carving a rear wall onto an unrelated street.
+    scored = sorted((LineString([poly[e], poly[(e+1) % len(poly)]]).distance(probe_pt), e) for e in existing)
+    for dist, edge in scored:
         if dist > 4.2:
             break
         cur = existing.get(edge, 0)
@@ -466,41 +561,15 @@ def _try_clear_point(model, probe_pt):
             if not back.buffer(.02).covers(probe_pt):
                 _set_arcade_edge_depth(model, edge, depth)
                 return True
-    if orig_storeys < 2:
-        model['storeys'] = orig_storeys
-        if orig_height is None:
-            model.pop('heightM', None)
-        else:
-            model['heightM'] = orig_height
     return False
 
 
-def align_block_arcades(buildings, street_records):
+def align_block_arcades(buildings, fixed):
     """Eliminate self non-convex wings and misaligned neighbor walls blocking continuous arcades."""
     eligible = [b for b in buildings if not b.get('visualOnly') and b.get('osmId') not in MODEL_WAYS
-                and b.get('facade') in {'residential', 'commercial', 'shophouse'}]
+                and b['storeys'] >= 2 and b.get('facade') in {'residential', 'commercial', 'shophouse'}]
     footprints = [Polygon(b['polygon'], b.get('holes', [])) for b in eligible]
     tree = STRtree(footprints)
-    # 1. Promote 1-storey gap buildings sitting directly beside arcade buildings on ARCADE_STREETS.
-    arcade_lines = [line for road, line in street_records if road['name'] in ARCADE_STREETS]
-    arcade_road_tree = STRtree(arcade_lines) if arcade_lines else None
-    if arcade_road_tree:
-        for idx, b in enumerate(eligible):
-            if b['storeys'] >= 2 or arcade_edges(b):
-                continue
-            fp = footprints[idx]
-            near_arcade_road = any(arcade_lines[int(j)].distance(fp) < 12 for j in arcade_road_tree.query(fp.buffer(12)))
-            near_arcade_bldg = any(int(j) != idx and arcade_edges(eligible[int(j)]) for j in tree.query(fp.buffer(4.5)))
-            if near_arcade_road and near_arcade_bldg and fp.area >= 24:
-                b['storeys'] = 2
-                b['heightM'] = max(b.get('heightM') or 0, 6.5)
-                fr = b.get('frontage')
-                if fr and 'edge' in fr:
-                    fake_road = {'name': '臨海二路'}
-                    if depth := arcade_depth(b, fr['edge'], fake_road, min_length=2.4, min_back_ratio=.26):
-                        fr['arcadeDepth'] = depth
-                        fr.setdefault('arcadeStyle', 'flat')
-    # 2. Iteratively clear both self non-convex wings and misaligned neighbor solid walls at arcade ends.
     cleared = 0
     for _ in range(2):
         progress = 0
@@ -515,7 +584,7 @@ def align_block_arcades(buildings, street_records):
                     pt = Point(at(u, mid_v))
                     # Check own non-convex wing first.
                     if ground_footprint(b).buffer(.02).covers(pt):
-                        if _try_clear_point(b, pt):
+                        if b['id'] not in fixed and _try_clear_point(b, pt):
                             cleared += 1
                             progress += 1
                         continue
@@ -525,7 +594,7 @@ def align_block_arcades(buildings, street_records):
                         if j == idx:
                             continue
                         if ground_footprint(eligible[j]).buffer(.02).covers(pt):
-                            if _try_clear_point(eligible[j], pt):
+                            if eligible[j]['id'] not in fixed and _try_clear_point(eligible[j], pt):
                                 cleared += 1
                                 progress += 1
                             break
@@ -534,35 +603,46 @@ def align_block_arcades(buildings, street_records):
     return cleared
 
 
-def style_streets(buildings, road_segments, evidence):
-    street_records = [(road, line) for road, _, line in road_segments
-                      if not road['bridge'] and road['osmId'] != TEMPLE_PLAZA
-                      and road['kind'] in VEHICLE_KINDS | {'pedestrian','footway','steps'}]
+def facade_record(records, model_id, source_id):
+    return records.get(model_id) or records.get(model_id.removeprefix('hamasen-')) or records.get(str(source_id), {})
+
+
+def style_streets(buildings, road_segments, evidence, corridors):
+    owners = {way:c for c in corridors.values() for way in c.get('osmWayIds', [])}
+    street_records = []
+    for road, _, line in road_segments:
+        if road['bridge'] or road['osmId'] == TEMPLE_PLAZA or road['kind'] not in VEHICLE_KINDS | {'pedestrian','footway','steps'}:
+            continue
+        corridor = corridors.get(road.get('corridorId')) or owners.get(road['osmId'], {})
+        street_records.append(({**road, 'arcade':corridor.get('arcade') or {}, 'use':corridor.get('use')}, line))
     street_tree = STRtree([line for _, line in street_records])
     footprints = [Polygon(b['polygon'], b.get('holes', [])) for b in buildings]
     occupied_tree = STRtree(footprints)
+    fixed = set()
     for b in buildings:
+        record = facade_record(evidence, b['id'], b.get('osmId', b.get('gersId')))
+        if record.get('facadeStyle'):
+            b['facadeStyle'] = record['facadeStyle']
+        if 'arcade' in record:
+            fixed.add(b['id'])
+        # The surveyed temple gallery faces the court. Its two-storey arches
+        # come from the temple-wing facade, independently of adjacent streets.
+        if b.get('facadeStyle') == 'temple-wing':
+            continue
         if b['facade'] not in {'residential','commercial','shophouse'}:
             continue
-        record = evidence.get(str(b.get('osmId', b.get('gersId'))), {})
-        seed = int.from_bytes(hashlib.sha256(b['id'].encode()).digest()[:4], 'big')
         options = sorted(frontage_options(b, street_tree, street_records, occupied_tree, footprints),
-                         key=lambda option:option[0] - (8 if option[6]['name'] in ARCADE_STREETS else 0))
+                         key=lambda option:option[0])
         prefer_known = b.get('synthetic') or 'frontageFacing' in record
         preferred = b.get('frontage', {}).get('edge') if prefer_known else None
         if b.get('synthetic'):
             on_street = [option for option in options if option[6]['name'] == b.get('street')]
             options = on_street + [option for option in options if option[6]['name'] != b.get('street')]
         if options:
-            style_frontage(b, options, preferred)
+            style_frontage(b, options, record, preferred)
         elif not prefer_known:
             b.pop('frontage', None)
-        if b.pop('_inferredStoreys', False):
-            if b['storeys'] == 3 and seed % 11 in (0, 1, 2, 3):
-                b['storeys'] = 2 if seed % 11 < 3 else 4
-            if 'heightM' not in b:
-                b['heightM'] = round(b['storeys']*3.25 + (seed % 17-8)*.06, 2)
-    cleared = align_block_arcades(buildings, street_records)
+    cleared = align_block_arcades(buildings, fixed)
     print(f'Arcade alignment cleared {cleared} blocking wall probes')
     return street_tree, street_records, occupied_tree, footprints
 
@@ -582,51 +662,106 @@ def ferry_roads(data, infill):
                         'points':rounded(segment.coords), 'bridge':False, 'osmId':way['id']}, info, segment)
 
 
-EXPANDED_SHOPS = {'ferry-haizhibing':'hamasen-osm-310901110', 'yuanfu-yakiniku-rice':'hamasen-osm-588119541'}
 SHOP_APPROACH = {'yuanfu-yakiniku-rice':'濱海一路88巷', 'matou-auntie-danbing':'濱海一路'}
 SHOP_ADDRESS_POINT = {'ferry-haizhibing':(456.5, 743.1)}
 
 
-def place_shopfronts(buildings, street_tree, street_records, occupied_tree, footprints, legacy_ids):
+def shop_candidates(front, approach, measured_host=None):
+    """Try the surveyed facade first, then the nearest walking space along or around it."""
+    if 'approach' in front:
+        yield front['approach']
+    if approach and approach != front.get('approach') and (measured_host is not None or 'approach' not in front):
+        yield approach
+    x, z = front['x'], front['z']
+    nx, nz = front['facing']
+    for offset in (1.2, 1.6, 2, 2.5, 3, 3.6, 4.2, .8, .5):
+        for side in (0, -.6, .6, -1.2, 1.2, -2, 2, -3, 3):
+            yield x + nx*offset - nz*side, z + nz*offset + nx*side
+    if measured_host is None:
+        return
+    ring = measured_host['polygon']
+    edge = front['edge']
+    a, b = ring[edge], ring[(edge+1) % len(ring)]
+    length = math.dist(a,b)
+    tx, tz = (b[0]-a[0])/length, (b[1]-a[1])/length
+    corners = sorted([(a,-1), (b,1)], key=lambda item: math.dist(item[0], (x,z)))
+    for retreat in (.65,1.2,1.8):
+        for (ex,ez), direction in corners:
+            for clearance in (.55,.85,1.2):
+                yield ex+direction*tx*clearance-nx*retreat, ez+direction*tz*clearance-nz*retreat
+
+
+def shop_stand_masks(buildings, roads, water_features):
+    """The same walkable area and obstacles used by storefront generation and POI attachment."""
+    footprints = [ground_footprint(b) for b in buildings if not b.get('visualOnly')
+                  and b.get('osmId') not in MODEL_WAYS
+                  and not (b['id'].startswith('osm-') and b['id'].split('-')[1].isdigit()
+                           and int(b['id'].split('-')[1]) in MODEL_WAYS)]
+    footprints.extend(pier for b in buildings for pier in arcade_piers(b))
+    footprints.extend(landmark_polygons(ROOT, margin=0, include_pads=False))
+    streets = [r for r in roads if r.get('district') == 'hamasen'
+               and r['kind'] in VEHICLE_KINDS and not r.get('tunnel')]
+    lanes = unary_union([road_surface(r, sidewalk=False) if r.get('kerbM') else
+                         LineString(r['points']).buffer(min(r['width']*.24, 1.6)) for r in streets])
+    water = unary_union([Polygon(w['points']) for w in water_features if w['kind']=='water'])
+    return DISTRICT.intersection(PLAY_AREA.buffer(-.38)), unary_union(footprints).buffer(.34), lanes, water
+
+
+def select_shop_stands(context, shopfronts):
+    buildings = [*context['landmarks'], *context['background']]
+    hosts = {b['id']:b for b in buildings}
+    usable, solid, lanes, water = shop_stand_masks(buildings, context['roads'], context['water'])
+    obstacles = unary_union([solid, lanes, water])
+    for front in shopfronts['shops']:
+        host = hosts[front['buildingId']]
+        bay = next(b for b in host['shopfronts'] if b['id'] == front['id'])
+        for candidate in shop_candidates(front, bay['approach'], host if context['hamasen']['measuredWidths'] else None):
+            # Outdoor graph coordinates are centimetre-quantized. Validate the same physical point.
+            point = Point(*(round(v,2) for v in candidate))
+            if usable.covers(point) and not obstacles.covers(point):
+                stand = [round(v,3) for v in candidate]
+                front.update(x=stand[0], z=stand[1], approach=stand)
+                bay['stand'] = stand
+                break
+        else:
+            raise ValueError(f"{front['id']}: no walkable shop approach on the generated street geometry")
+
+
+def place_shopfronts(buildings, street_tree, street_records, occupied_tree, footprints, legacy_ids, evidence):
     pois = json.loads(POIS.read_text(encoding='utf-8'))
     aliases = {b['id'].removeprefix('hamasen-'): b['id'] for b in buildings if b['id'].startswith('hamasen-osm-')}
     by_id = {b['id']: b for b in buildings}
     results = []
     chosen = []
+    locked = {shop['id']:shop['buildingId'] for shop in json.loads(SHOPFRONTS.read_text())['shops']}
     for shop in pois['shops']:
         sid = shop['id']
         photo_fit = by_id.get(f'hamasen-infill-shop-{sid}')
-        mapped = photo_fit['id'] if photo_fit else EXPANDED_SHOPS.get(sid) or shop['buildingId']
+        mapped = locked[sid]
         primary = by_id.get(aliases.get(mapped, mapped))
         reference = Point(SHOP_ADDRESS_POINT.get(sid, (shop['x'], shop['z'])))
         address_street = shop['address'].split('鼓山區',1)[1]
         names = {r['name'] for r, _ in street_records if r['name'] and address_street.startswith(r['name'])}
         wanted = SHOP_APPROACH.get(sid) or max(names, key=len)
-        uncertain = not photo_fit and (primary is None or (shop.get('buildingDistanceM') or 0) > 5)
-        candidates = [primary] if primary else []
-        if uncertain:
-            candidates += [b for b,p in zip(buildings, footprints)
-                           if b is not primary and not b.get('synthetic') and b['facade'] in {'shophouse','residential','commercial'} and p.distance(reference) < 45]
+        uncertain = not photo_fit and (shop.get('buildingDistanceM') or 0) > 5
+        if primary is None:
+            raise ValueError(f'{sid}: pinned building {mapped} missing')
+        b = primary
         options = []
-        for b in candidates:
-            for option in frontage_options(b, street_tree, street_records, occupied_tree, footprints, reference):
-                _, edge, along, width, _, _, road, _ = option
-                if any(other['edge'] == edge and abs(along-other['along']) < (width+other['width'])/2+.3
-                       for other in b.get('shopfronts', [])):
-                    continue
-                # Use the documented street where its approach is physically available.
-                same_street = road['name'] == wanted
-                nearby_lane = road['name'] and road['name'].startswith(wanted)
-                street_cost = 0 if same_street else 14 if nearby_lane else 32
-                # For incomplete footprints, locate the nearest building on the
-                # address street first, then choose its best unobstructed bay.
-                footprint_gap = Polygon(b['polygon']).distance(reference) if uncertain else 0
-                shared_front = any(s['edge'] == edge for s in b.get('shopfronts', []))
-                shared_bonus = 9 if shared_front and same_street and reference.distance(Point(option[4])) < 12 else 0
-                options.append(((street_cost, footprint_gap, option[0]-shared_bonus), b, option))
+        for option in frontage_options(b, street_tree, street_records, occupied_tree, footprints, reference):
+            _, edge, along, width, _, _, road, _ = option
+            if any(other['edge'] == edge and abs(along-other['along']) < (width+other['width'])/2+.3
+                   for other in b.get('shopfronts', [])):
+                continue
+            same_street = road['name'] == wanted
+            nearby_lane = road['name'] and road['name'].startswith(wanted)
+            street_cost = 0 if same_street else 14 if nearby_lane else 32
+            shared_front = any(s['edge'] == edge for s in b.get('shopfronts', []))
+            shared_bonus = 9 if shared_front and same_street and reference.distance(Point(option[4])) < 12 else 0
+            options.append(((street_cost, option[0]-shared_bonus), option))
         if not options:
             raise ValueError(f'{sid} has no clear street-facing span')
-        _, b, (_, edge, along, width, (x,z), (nx,nz), road, target) = min(options, key=lambda row:row[0])
+        _, (_, edge, along, width, (x,z), (nx,nz), road, target) = min(options, key=lambda row:row[0])
         if sid=='ferry-haizhibing' and road['name'] != '濱海一路':
             raise ValueError('The ice shop entrance must face Binhai 1st Road')
         bay = {'id':sid,'name':shop['name'],'category':shop['category'],
@@ -640,19 +775,33 @@ def place_shopfronts(buildings, street_tree, street_records, occupied_tree, foot
         options = list(frontage_options(b, street_tree, street_records, occupied_tree, footprints))
         preferred = max(b['shopfronts'], key=lambda row: (sum(s['edge'] == row['edge'] for s in b['shopfronts']), row['width']))
         options.sort(key=lambda option: (option[6]['name'] != road['name'], option[0]))
-        style_frontage(b, options, preferred['edge'])
+        record = facade_record(evidence, b['id'], b.get('osmId', b.get('gersId')))
+        style_frontage(b, options, record, preferred['edge'])
 
+    # Intersect the actual left/right road outline. Include the adjoining pieces at a width transition.
+    by_source = defaultdict(list)
+    for road, _ in street_records:
+        by_source[road.get('sourceRoadId', road['id'])].append(road)
+    carriageways = {}
     for shop, b, bay, (x,z), (nx,nz), road, target, photo_fit, uncertain, wanted in chosen:
         sid, edge = bay['id'], bay['edge']
         depth = dict(arcade_edges(b)).get(edge, 0)
         offset = -depth*.55 if depth else .38
         stand = [round(x+offset*nx,3), round(z+offset*nz,3)]
         distance = math.hypot(target.x-x, target.y-z)
-        sidewalk = max(.37, distance-road['width']/2-.08)/distance
+        source_id = road.get('sourceRoadId', road['id'])
+        if source_id not in carriageways:
+            carriageways[source_id] = unary_union([road_surface(r, sidewalk=False) for r in by_source[source_id]])
+        ray = LineString([(x,z),target])
+        asphalt = ray.intersection(carriageways[source_id])
+        kerb_distance = Point(x,z).distance(asphalt) if not asphalt.is_empty else distance
+        sidewalk = max(.37, kerb_distance-.08)/distance
         curb_approach = [round(x+(target.x-x)*sidewalk,3), round(z+(target.y-z)*sidewalk,3)]
         bay['approach'] = curb_approach
         alias = b['id'].removeprefix('hamasen-')
         actual_id = alias if alias in legacy_ids else b['id']
+        if actual_id != locked[sid]:
+            raise ValueError(f'{sid}: pinned binding changed from {locked[sid]} to {actual_id}')
         results.append({'id':sid,'name':shop['name'],'buildingId':actual_id,'edge':edge,'roadId':road['id'],
                         'street':road['name'],'x':stand[0],'z':stand[1],
                         'facing':[round(nx,6),round(nz,6)],'streetPoint':rounded([target.coords[0]])[0],
@@ -664,7 +813,20 @@ def place_shopfronts(buildings, street_tree, street_records, occupied_tree, foot
     return pois, {'shops':results}
 
 
-def building_model(oid, info, poly, kind, part_index, evidence, street_tree, streets):
+def profile_storeys(model_id, profile, default):
+    weights = sorted((int(n), float(w)) for n, w in profile.items() if 1 <= int(n) <= 4 and float(w) > 0)
+    if not weights:
+        return default
+    sample = int.from_bytes(hashlib.sha256(model_id.encode()).digest()[:8], 'big') / 2**64
+    cutoff = sample*sum(weight for _, weight in weights)
+    for n, weight in weights:
+        cutoff -= weight
+        if cutoff <= 0:
+            return n
+    return weights[-1][0]
+
+
+def building_model(oid, info, poly, kind, part_index, evidence, street_tree, streets, *, reviewed=None, profile=None):
     exit_number = EXIT_WAYS.get(oid)
     facade = evidence.get('facade') or ('station' if exit_number else 'platform' if oid in PLATFORM_WAYS else {
         'apartments':'residential', 'residential':'residential', 'commercial':'commercial', 'office':'commercial',
@@ -672,9 +834,28 @@ def building_model(oid, info, poly, kind, part_index, evidence, street_tree, str
         'warehouse':'warehouse', 'industrial':'warehouse', 'train_station':'civic',
     }.get(info.get('building'), 'shophouse' if poly.area < 195 else 'residential'))
     height = number(evidence.get('heightM')) or number(info.get('height'))
-    levels = number(evidence.get('storeys')) or number(info.get('building:levels'))
-    if levels is None:
-        levels = 1 if facade in {'station','platform','temple','warehouse'} else 3 if poly.area < 240 else 4
+    model_id = (reviewed['modelId'] if reviewed else
+                f'hamasen-ov-{oid}' if kind in {'overture','ferry-view'} else osm_output_id(oid, kind, part_index))
+    photo_levels = number(evidence.get('storeys'))
+    review_levels = number(reviewed.get('storeys')) if reviewed else None
+    osm_levels = number(info.get('building:levels')) if kind != 'overture' else None
+    if photo_levels and review_levels and photo_levels != review_levels:
+        raise ValueError(f'{model_id}: facades storeys {photo_levels} conflicts with reviewed storeys {review_levels}')
+    if photo_levels:
+        levels, basis, confidence = photo_levels, evidence.get('storeysBasis', 'photo'), evidence.get('confidence')
+    elif review_levels:
+        levels, basis, confidence = review_levels, reviewed['storeysBasis'], reviewed['confidence']
+    elif kind == 'ferry-view':
+        # The unaudited 24 visual-only ferry silhouettes retain their previous proportions.
+        levels, basis, confidence = number(info.get('building:levels')) or (3 if poly.area < 240 else 4), 'schematic', 'schematic'
+    elif osm_levels:
+        levels, basis, confidence = osm_levels, 'osm', 'verified'
+    else:
+        default = 1 if facade in {'station','platform','temple','warehouse'} else 2
+        levels = profile_storeys(model_id, profile or {}, default)
+        basis, confidence = ('street-profile' if profile else 'schematic'), 'schematic'
+    if levels > 4 and (basis not in {'registry','osm','photo'} or confidence != 'verified'):
+        raise ValueError(f'{model_id}: {levels} storeys require verified registry, OSM or photo evidence')
     tone = evidence.get('tone') or info.get('building:colour') or {
         'station':'station', 'platform':'concrete', 'warehouse':'industrial', 'shophouse':'tile',
         'commercial':'gray-blue', 'temple':'sand', 'civic':'cream', 'residential':'porcelain',
@@ -682,12 +863,11 @@ def building_model(oid, info, poly, kind, part_index, evidence, street_tree, str
     roof_shape = evidence.get('roofShape') or info.get('roof:shape', 'flat')
     roof_shape = {'gabled':'gable','hipped':'hip','skillion':'shed'}.get(roof_shape, roof_shape)
     roof_shape = roof_shape if roof_shape in {'flat','gable','hip','shed'} else 'flat'
-    model_id = f'hamasen-osm-{oid}' if kind == 'way' else f'hamasen-osm-relation-{oid}' if kind == 'relation' else f'hamasen-ov-{oid}'
-    model = {'id': model_id+(f'-{part_index}' if part_index else ''), 'district': 'hamasen',
-             'name': info.get('name'), 'polygon': rounded(list(poly.exterior.coords)[:-1]), 'storeys': levels,
-             'tone': tone, 'facade': facade, 'roofShape': roof_shape}
-    if not (number(evidence.get('storeys')) or number(info.get('building:levels'))) and facade in {'residential','commercial','shophouse'}:
-        model['_inferredStoreys'] = True
+    model = {'id':model_id, 'district':'hamasen', 'name':info.get('name'),
+             'polygon':rounded(list(poly.exterior.coords)[:-1]), 'storeys':levels, 'storeysBasis':basis,
+             'tone':tone, 'facade':facade, 'roofShape':roof_shape}
+    if confidence != 'verified' or basis in {'street-profile','schematic','neighbour','shadow'}:
+        model['schematic'] = True
     if info.get('sourceRecovery'):
         model['sourceRecovery'] = True
     if poly.interiors:
@@ -704,6 +884,8 @@ def building_model(oid, info, poly, kind, part_index, evidence, street_tree, str
         model['heightM'] = height
     elif facade == 'platform':
         model['heightM'] = 4.6
+    elif kind == 'overture':
+        model['heightM'] = round(levels*3.12+.18, 2)
     edge_index = frontage_edge(poly, street_tree, streets, evidence.get('frontageFacing'))
     if edge_index is not None:
         model['frontage'] = {'edge': edge_index}
@@ -714,56 +896,120 @@ def building_model(oid, info, poly, kind, part_index, evidence, street_tree, str
     return model
 
 
-def overture_buildings(osm, bands, excluded):
-    if not OVERTURE.exists():
-        return
-    existing = [record[2] for record in osm]
-    tree = STRtree(existing)
-    data = json.loads(OVERTURE.read_text(encoding='utf-8'))
-    for feature in data['features']:
+def overture_baselines(osm_records, review, legacy_reserve):
+    """Resolve reviewed model IDs against the source, independently of the last generation."""
+    rows = defaultdict(list)
+    seen = set()
+    for row in review['overture']:
+        if row['modelId'] in seen:
+            raise ValueError(f"duplicate Overture modelId: {row['modelId']}")
+        seen.add(row['modelId'])
+        if row['verdict'] not in {'keep','move','delete'}:
+            raise ValueError(f"{row['modelId']}: invalid Overture verdict {row['verdict']}")
+        if row['verdict'] != 'delete':
+            rows[row['gersId']].append(row)
+    osm_shapes = [r[2] for r in osm_records]
+    tree = STRtree(osm_shapes)
+    result = {}
+    for feature in json.loads(OVERTURE.read_text(encoding='utf-8'))['features']:
         prop = feature['properties']
-        if prop['id'] in excluded:
+        if prop['id'] not in rows:
             continue
-        if prop.get('is_underground') or (prop.get('level') or 0) < 0 or (prop.get('min_height') or 0) > .25:
-            continue
-        osm_source = any(s.get('dataset') == 'OpenStreetMap' for s in prop.get('sources') or [])
-        geom = make_valid(transform(lambda lon,lat: project(lat,lon), shape(feature['geometry'])))
-        playable = [piece for poly in parts(geom, 'Polygon')
-                    if (clipped := playable_building(poly)) is not None
-                    for piece in parts(clipped, 'Polygon')]
-        for i, poly in enumerate(playable):
-            if poly.area < 7:
-                continue
-            overlap = sum(poly.intersection(existing[int(j)]).area for j in tree.query(poly))
-            recovered = osm_source or poly.area < 10
-            if overlap/poly.area > .22:
-                recovered = True
-                if osm_source or overlap/poly.area > .72:
-                    continue
-                overlaps = [existing[int(j)] for j in tree.query(poly)]
-                uncovered = poly.difference(unary_union(overlaps).buffer(.10))
-                candidates = [p for p in parts(uncovered,'Polygon') if p.area >= 18
-                              and p.area/p.length >= 1.1 and bands.buffer(1.2).covers(p)]
-            elif recovered:
-                candidates = [poly] if overlap < .05 and bands.buffer(1.2).covers(poly) else []
+        tags = {'building':prop.get('class') or prop.get('subtype'), 'name':prop.get('name'),
+                'building:colour':prop.get('facade_color'), 'roof:colour':prop.get('roof_color'),
+                'roof:shape':prop.get('roof_shape') or 'flat'}
+        rings = {}
+        needs_original = any(row.get('polygon') is None for row in rows[prop['id']])
+        if needs_original:
+            geom = make_valid(transform(lambda lon,lat: project(lat,lon), shape(feature['geometry'])))
+            source_parts = [piece for poly in parts(geom, 'Polygon')
+                            if (playable := playable_building(poly)) is not None
+                            for piece in parts(playable, 'Polygon')]
+            for i, poly in enumerate(source_parts):
+                neighbors = [osm_shapes[int(j)] for j in tree.query(poly)]
+                overlap = sum(poly.intersection(p).area for p in neighbors)
+                source_osm = any(src.get('dataset') == 'OpenStreetMap' for src in prop.get('sources') or [])
+                recovered = source_osm or poly.area < 10 or overlap > poly.area*.22
+                # R1's partial GERS outlines used the portion outside the overlapping OSM roofs.
+                pieces = [poly]
+                if overlap > poly.area*.22:
+                    uncovered = poly.difference(unary_union(neighbors).buffer(.10))
+                    pieces = [p for p in parts(uncovered, 'Polygon') if p.area >= 18 and p.area/p.length >= 1.1]
+                for j, piece in enumerate(pieces):
+                    for k, prior in enumerate(set_back(piece, legacy_reserve)):
+                        index = i+100*j+10000*k
+                        key = f"hamasen-ov-{prop['id']}" + (f'-{index}' if index else '')
+                        rings[key] = (Polygon(rounded(prior.exterior.coords),
+                                              [rounded(hole.coords) for hole in prior.interiors]), recovered)
+        for row in rows[prop['id']]:
+            key = row['modelId']
+            if key in result:
+                raise ValueError(f'duplicate reviewed Overture model {key}')
+            if row.get('polygon') is not None:
+                result[key] = (tags, Polygon(row['polygon'], row.get('holes', [])))
+            elif row['verdict'] == 'move' or key not in rings:
+                raise ValueError(f'{key}: reviewed footprint cannot be resolved')
             else:
-                candidates = [poly]
-            for j, piece in enumerate(candidates):
-                yield prop['id'], {'building':prop.get('class') or prop.get('subtype'),
-                    'building:levels':prop.get('num_floors'), 'height':prop.get('height'), 'name':prop.get('name'),
-                    'building:colour':prop.get('facade_color'), 'roof:colour':prop.get('roof_color'),
-                    'roof:shape':prop.get('roof_shape') or 'flat', 'sourceRecovery':recovered}, piece, 'overture', i+j*100
+                prior, recovered = rings[key]
+                result[key] = ({**tags,'sourceRecovery':recovered}, prior)
+    missing = {row['modelId'] for group in rows.values() for row in group}-result.keys()
+    if missing:
+        raise ValueError(f'Missing reviewed Overture source models: {sorted(missing)}')
+    return result
 
 
-def ferry_background(data, infill, roads):
+def cap_district_roads(records, facades, review, osm, overture):
+    """Resolve protected identities and predict only the loss caused by the surveyed streets."""
+    pins = set(review['pinned'])
+    poi_ids = {bid for p in json.loads(POIS.read_text())['landmarks'] for bid in p['buildingIds']}
+    walls, protected = {}, {}
+
+    def register(ident, source, polygon):
+        aliases = {ident, ident.removeprefix('hamasen-')}
+        reasons = []
+        if aliases & pins:
+            reasons.append('pinned')
+        if source in MODEL_WAYS:
+            reasons.append('model-landmark')
+        if aliases & poi_ids:
+            reasons.append('poi-landmark')
+        if (aliases | {str(source)}) & facades['buildings'].keys():
+            reasons.append('facade')
+        walls[ident] = polygon
+        protected[ident] = reasons
+
+    for oid, _, poly, kind, i in osm:
+        register(osm_output_id(oid, kind, i), oid, poly)
+    for row in review['overture']:
+        if row['verdict'] != 'delete':
+            register(row['modelId'], row['gersId'], overture[row['modelId']][1])
+    for row in review['houses']:
+        register(row['id'], row['id'], Polygon(row['polygon'], row.get('holes', [])))
+
+    def remaining_area(ident, poly, mask):
+        if ident.startswith('hamasen-osm-'):
+            return sum(piece.area for piece in set_back(poly, mask))
+        piece = reviewed_footprint(ident, poly, 'keep', False, Polygon(), mask, set_back,
+                                   {'clipped':{}, 'omitted':{}}, house=ident.startswith('hamasen-infill-'))
+        return piece.area if piece is not None else 0.
+
+    return limit_street_walls(records, facades['corridors'], walls, protected, remaining_area)
+
+
+def ferry_background(data, infill, roads, review, exclusions):
     area = Polygon(infill['ferryVisualGround']).difference(PLAY_AREA).buffer(-.04)
     lines = [line for _,_,line in roads]
     reserve = street_reserve(roads, temple_plaza(data))
     source = json.loads(OVERTURE.read_text(encoding='utf-8'))['features']
     picked = []
+    deleted_shapes = defaultdict(list)
+    for row in review['overture']:
+        if row['verdict']=='delete' and row.get('polygon'):
+            deleted_shapes[row['gersId']].append(Polygon(row['polygon'], row.get('holes', [])))
+    tree = STRtree(lines)
     for feature in source:
         info = feature['properties']
-        if (info['id'] in infill.get('excludedOverture', {}) or info.get('is_underground')
+        if (info.get('is_underground')
                 or (info.get('level') or 0) < 0 or (info.get('min_height') or 0) > .25):
             continue
         polygon = make_valid(transform(lambda lon,lat:project(lat,lon),shape(feature['geometry'])))
@@ -774,17 +1020,26 @@ def ferry_background(data, infill, roads):
                 continue
             if any(p.intersection(q).area > p.area*.12 for q in picked):
                 continue
-            model = building_model(info['id'], {'building:levels':info.get('num_floors')},p,'overture',0,{},STRtree(lines),lines)
-            model.update(id=f'hamasen-ov-ferry-view-{info["id"]}-{len(picked)}', visualOnly=True)
+            # R1 reviewed playable model IDs, not their GERS siblings outside the map.
+            # Number the v14 visual pieces before applying local masks to keep other IDs stable.
+            model_id = f'hamasen-ov-ferry-view-{info["id"]}-{len(picked)}'
             picked.append(p)
+            mask = exclusions
+            if info['id'] in deleted_shapes:
+                mask = unary_union([mask, *deleted_shapes[info['id']]])
+            overlap = p.intersection(mask).area
+            if overlap > p.area*.2:
+                continue
+            if overlap > 0:
+                p = max(parts(p.difference(mask), 'Polygon'), key=lambda piece: piece.area, default=None)
+                if p is None or p.area < 17 or p.area/p.length < .85:
+                    continue
+            model = building_model(info['id'], {'building:levels':info.get('num_floors')}, p, 'ferry-view', 0, {}, tree, lines)
+            model.update(id=model_id, visualOnly=True)
             yield model
 
 
-def district(data, infill=None):
-    # The bus generator imports this function and replays the current district.
-    load_infill = infill is None
-    if load_infill:
-        infill = json.loads(INFILL.read_text())
+def district_roads(data):
     original, extension = [], []
     for way in data['ways']:
         oid, info, ps = way['id'], way['tags'], coords(way)
@@ -808,28 +1063,262 @@ def district(data, infill=None):
                     if value := info.get(key):
                         road[key] = value
                 output.append((road, info, part))
-    road_segments = original + extension
-    if load_infill:
+    return original + extension
+
+
+def district(data, infill=None, *, review=None, report=None, exclusions=None, corridors=None, measured=False, generated_shore=None):
+    originals = district_roads(data)
+    # Graph and bus generators replay the already generated context.
+    if infill is None:
         context = json.loads(STRUCTURE.read_text())['context']
-        return [b for b in context['background'] if b.get('district') == 'hamasen' and not b.get('visualOnly')], road_segments
-    streets = [line for road, info, line in road_segments if road['kind'] in VEHICLE_KINDS or road['kind'] == 'pedestrian']
-    street_tree = STRtree(streets)
-    evidence = json.loads(FACADES.read_text(encoding='utf-8')).get('buildings', {}) if FACADES.exists() else {}
+        if context['hamasen'].get('measuredWidths'):
+            # Keep the saved navigation sampling on the original W2 centreline.
+            # Additional vertices marking a kerb taper belong only to the road surface.
+            shore = ferry_roads(data, json.loads(INFILL.read_text()))
+            base = corridor_road_records([*originals, *shore], json.loads(FACADES.read_text())['corridors'])
+            emitted = {r['id']:r for r in context['roads'] if r.get('district') == 'hamasen'}
+            originals = [(emitted[r['id']], tags, LineString(r['points'])) for r,tags,_ in base
+                         if not r.get('visualOnly')]
+        return [b for b in context['background'] if b.get('district') == 'hamasen' and not b.get('visualOnly')], originals
+    review = review if review is not None else json.loads(AERIAL_REVIEW.read_text())
+    report = report if report is not None else {'clipped':{},'omitted':{}}
+    pins = set(review['pinned'])
+    facades = json.loads(FACADES.read_text(encoding='utf-8'))
+    corridors = corridors if corridors is not None else facades['corridors']
+    shore = list(ferry_roads(data,infill))
+    plaza = temple_plaza(data)
+    prior_reserve = legacy_street_reserve([*originals,*shore],plaza)
     osm = list(osm_buildings(data))
-    reserves = street_reserve([*road_segments, *ferry_roads(data, infill)], temple_plaza(data))
-    overture = overture_buildings(osm, unary_union([Polygon(p) for p in infill['frontageBands']]),
-                                 infill.get('excludedOverture', {}))
-    buildings = [building_model(oid, tags, poly, kind, i, evidence.get(str(oid), {}), street_tree, streets)
-                 for oid, tags, poly, kind, i in setback_records([*osm, *overture], reserves)]
+    original = overture_baselines(osm, review, prior_reserve)
+    converted = corridor_road_records([*originals,*shore],corridors,measured=measured)
+    report['widthCaps'] = []
+    if measured:
+        converted, report['widthCaps'] = cap_district_roads(converted, {**facades, 'corridors':corridors}, review, osm, original)
+    if generated_shore is not None:
+        generated_shore.extend(rec for rec in converted if rec[0].get('visualOnly'))
+    road_segments = [record for record in converted if not record[0].get('visualOnly')]
+    street_records = [(road, LineString(road['points'])) for road, _, _ in road_segments
+                      if road['kind'] in VEHICLE_KINDS | {'pedestrian'}]
+    streets = [line for _, line in street_records]
+    street_tree = STRtree(streets)
+    profiles = {way:record['storeysProfile'] for record in facades['corridors'].values()
+                for way in record.get('osmWayIds', []) if record.get('storeysProfile')}
+    if exclusions is None:
+        exclusions = effective_exclusions(review, osm)
+    reserve = street_reserve(converted,plaza)
+    buildings = []
+
+    def append(oid, tags, poly, kind, index, row=None):
+        model_id = row['modelId'] if row else osm_output_id(oid,kind,index)
+        evidence = facade_record(facades['buildings'], model_id, oid)
+        nearest, _ = street_records[int(street_tree.nearest(poly))]
+        buildings.append(building_model(oid, tags, poly, kind, index, evidence, street_tree, streets,
+                                        reviewed=row, profile=profiles.get(nearest['osmId'])))
+
+    for oid, tags, poly, kind, i in osm:
+        current_id = osm_output_id(oid, kind, i)
+        osm_exclusion_check(current_id, poly, exclusions)
+        authored = oid in MODEL_WAYS or oid in EXIT_WAYS
+        old = [poly] if authored else list(set_back(poly, prior_reserve))
+        new = [poly] if authored else list(set_back(poly, reserve))
+        numbered = match_osm_pieces(old, new)
+        for j, prior in enumerate(old):
+            model_id = osm_output_id(oid, kind, i+10000*j)
+            alias = model_id.removeprefix('hamasen-')
+            check_osm_loss(alias if alias in pins else model_id, prior, numbered.get(j), pins, report)
+        for j, part in sorted(numbered.items()):
+            osm_exclusion_check(current_id, part, exclusions)
+            append(oid, tags, part, kind, i+10000*j)
+    for row in review['overture']:
+        model_id = row['modelId']
+        if row['verdict'] == 'delete':
+            if model_id in pins:
+                raise ValueError(f'{model_id}: cannot delete pinned Overture building')
+            report['omitted'][model_id] = {'reason':'review-delete'}
+            continue
+        tags, poly = original[model_id]
+        piece = reviewed_footprint(model_id, poly, row['verdict'], model_id in pins, exclusions, reserve, set_back, report)
+        if piece is not None:
+            append(row['gersId'], tags, piece, 'overture', 0, row)
     return buildings, road_segments
 
 
-def add_context(structure, data, buildings, road_segments, infill):
+def apply_road_markings(roads, corridors):
+    """Use the parent OSM way for district, ferry and clipped outside segments alike."""
+    owners = {}
+    for key, corridor in corridors.items():
+        for way in corridor.get('osmWayIds', []):
+            if way in owners:
+                raise ValueError(f'OSM way {way} belongs to multiple corridors')
+            owners[way] = (key, corridor)
+    for road in roads:
+        parent = road.get('osmId')
+        if parent is None and road['id'].startswith('osm-'):
+            stem = road['id'].split('-', 2)[1]
+            if stem.isdecimal():
+                parent = int(stem)
+        unmarked_lane = road['kind'] == 'service' or (not road.get('name') and
+                            road['kind'] in {'living_street', 'residential', 'unclassified'})
+        if road.pop('corridorId', None) is not None:
+            road.pop('specialMarkings', None)
+            for key in ('marking','parkingLane','use'):
+                road.pop(key,None)
+        if parent in owners:
+            key, corridor = owners[parent]
+            road['corridorId'] = key
+            road['specialMarkings'] = list(corridor.get('specialMarkings', []))
+            for field in ('parkingLane','use'):
+                if field in corridor:road[field]=corridor[field]
+            if 'marking' in corridor:
+                road['marking'] = corridor['marking']
+                continue
+        if unmarked_lane:
+            road['marking'] = 'none'
+
+
+def rail_platform_limits(data):
+    """Extend the C14 boarding surface sideways to the adjacent track, keeping its mapped endpoints."""
+    limits = []
+    for way in data['ways']:
+        info = way['tags']
+        if (info.get('light_rail') != 'yes' or 'platform' not in (info.get('public_transport'), info.get('railway'))
+                or underground(info)):
+            continue
+        points = coords(way)
+        if len(points) < 2:
+            continue
+        if len(points) < 4 or points[0] != points[-1]:
+            limits.append(LineString(points).buffer(2.5, cap_style='flat'))
+            continue
+        platform = Polygon(points)
+        limits.append(platform)
+        ring = list(platform.minimum_rotated_rectangle.exterior.coords)
+        edges = sorted((LineString([a,b]) for a,b in zip(ring,ring[1:])), key=lambda edge: -edge.length)
+        limits.extend(edge.buffer(2.5, cap_style='flat') for edge in edges[:2])
+
+    if 'railCrossings' not in data and not limits:
+        # The 2026-11 extract omitted platform ways. These four surveyed OSM nodes mark
+        # the two track-facing platform edges (not the staggered station roof outlines).
+        # Way 526535917: nodes 5120088945/5120088944; way 1247688189: 11598558663/11598558662.
+        for a,b in [((22.6214274,120.2757920),(22.6217538,120.2759352)),
+                    ((22.6214478,120.2757356),(22.6217742,120.2758786))]:
+            limits.append(LineString([project(*a),project(*b)]).buffer(2.5, cap_style='flat'))
+    return unary_union(limits)
+
+
+def rail_crossing_nodes(data):
+    if 'railCrossings' in data:
+        return [(Point(project(*n['ll'])), n['railway']) for n in data['railCrossings']]
+    # The frozen backdrop map includes the tagged crossing nodes on both tracks at C14.
+    import gzip
+    with gzip.open(ROOT/'data/sources/hamasen/rail-backdrop.osm.gz') as source:
+        nodes = ET.parse(source).getroot().iterfind('node')
+        return [(Point(project(float(n.attrib['lat']), float(n.attrib['lon']))), tag)
+                for n in nodes if (tag := tags(n, {'railway'}).get('railway')) in {'crossing','level_crossing'}]
+
+
+def rail_bed_runs(length, paved):
+    """Partition a linear-reference interval, joining sub-centimetre gaps before output rounding."""
+    merged = []
+    for a,b in sorted(paved):
+        lo,hi = max(0.,a), min(length,b)
+        if hi-lo <= .01:
+            continue
+        lo = 0. if lo < .01 else lo
+        hi = length if length-hi < .01 else hi
+        if merged and lo <= merged[-1][1]+.01:
+            merged[-1] = (merged[-1][0],max(hi,merged[-1][1]))
+        else:
+            merged.append((lo,hi))
+    cursor = 0.
+    for lo,hi in merged:
+        if cursor < lo:
+            yield cursor,lo,'grass'
+        yield lo,hi,'paved'
+        cursor = hi
+    if cursor < length:
+        yield cursor,length,'grass'
+
+
+def district_rails(data, context_roads=()):
+    """Split each original rail part at platform ends and same-level path/road edges."""
+    platforms = rail_platform_limits(data)
+    crossings = rail_crossing_nodes(data)
+    output_roads = defaultdict(list)
+    for road in context_roads:
+        if road.get('osmId') is not None and not road.get('bridge') and not road.get('tunnel'):
+            output_roads[road['osmId']].append((LineString(road['points']),road))
+    road_ways = []
+    for way in data['ways']:
+        info = way['tags']
+        if (info.get('highway') in STREET_WIDTHS and len(way['ll']) >= 2 and info.get('area') != 'yes'
+                and info.get('bridge', 'no') == 'no' and info.get('tunnel','no') == 'no'):
+            road_ways.append((way, LineString(coords(way))))
+    tree = STRtree([line for _,line in road_ways])
+    rails = []
+    for way in data['ways']:
+        info = way['tags']
+        kind = info.get('railway')
+        if kind not in RAIL_KINDS or underground(info):
+            continue
+        line = LineString(coords(way))
+        district_parts = list(parts(line.intersection(DISTRICT), 'LineString'))
+        if not district_parts:
+            continue
+        # Historic park sidings have no active LRT boarding platform. Their documented
+        # crossings are paved and the intervening lengths use the requested grass surface.
+        paved = list(parts(line.intersection(platforms),'LineString')) if kind == 'light_rail' and info.get('layer','0') == '0' else []
+        tagged = [(pt,tag) for pt,tag in crossings if line.distance(pt) < .03]
+        covered = set()
+        for idx in tree.query(line, predicate='intersects'):
+            road, street = road_ways[int(idx)]
+            road_tags = road['tags']
+            for hit in parts(line.intersection(street), 'Point'):
+                markers = {j for j,(pt,_) in enumerate(tagged) if pt.distance(hit) < .03}
+                # The wooden C14 passage has layer=-1 but shares five explicitly tagged
+                # railway=crossing nodes. A mere plan intersection on another layer is insufficient.
+                if not markers and road_tags.get('layer','0') != info.get('layer','0'):
+                    continue
+                covered.update(markers)
+                width = number(road_tags.get('width')) or STREET_WIDTHS[road_tags['highway']]
+                for segment, record in output_roads[road['id']]:
+                    if segment.distance(hit) < .05:
+                        width = record['width']
+                        break
+                strip = street.buffer(width/2, cap_style='flat', join_style='mitre')
+                for crossing in parts(line.intersection(strip), 'LineString'):
+                    if crossing.distance(hit) < .03:
+                        # Keep only the component that actually crosses this street.
+                        paved.append(crossing)
+        for j,(pt,tag) in enumerate(tagged):
+            if j not in covered:
+                # Isolated mapped node without a crossing way in the frozen extract.
+                crossing = pt.buffer(STREET_WIDTHS['footway' if tag=='crossing' else 'residential']/2)
+                paved.extend(parts(line.intersection(crossing),'LineString'))
+        spans = [sorted(line.project(Point(p.coords[k])) for k in (0,-1)) for p in paved]
+        for i, segment in enumerate(district_parts):
+            if segment.length <= 1:
+                continue
+            start = line.project(Point(segment.coords[0]))
+            forward = line.project(Point(segment.coords[-1])) >= start
+            local = ((a-start,b-start) if forward else (start-b,start-a) for a,b in spans)
+            base = f'hamasen-rail-{way["id"]}-{i}'
+            for j,(lo,hi,bed) in enumerate(rail_bed_runs(segment.length,local)):
+                points = rounded(substring(segment,lo,hi).coords)
+                rails.append({'id':base if j==0 else f'{base}-bed-{j}', 'kind':kind,
+                              'trackbed':bed, 'points':points})
+    return rails
+
+
+def add_context(structure, data, buildings, road_segments, infill, review, exclusions, report, corridors, *, shore_roads=None):
     context = structure['context']
     background = {row['id']: row for row in context['background'] if not row['id'].startswith(('hamasen-osm-', 'hamasen-ov-', 'hamasen-infill-'))}
     legacy = {row['id']: row for row in background.values() if row.get('district') == 'hamasen'}
     managed_osm = {f'osm-{oid}' for oid, _, _, kind, _ in osm_buildings(data) if kind == 'way'}
-    reserves = street_reserve([*road_segments, *ferry_roads(data, infill)], temple_plaza(data))
+    measured = report['corridorWidths'] == 'on'
+    if shore_roads is None:
+        shore_roads = list(ferry_roads(data,infill))
+    reserves = street_reserve([*road_segments,*shore_roads], temple_plaza(data))
     for old_id, old in list(background.items()):
         if not old_id.startswith('osm-') or not DISTRICT.intersects(Polygon(old['polygon'])):
             continue
@@ -837,22 +1326,28 @@ def add_context(structure, data, buildings, road_segments, infill):
             legacy[old_id] = background.pop(old_id)
         elif old_id.split('-')[1].isdigit() and int(old_id.split('-')[1]) not in MODEL_WAYS:
             poly = Polygon(old['polygon'], old.get('holes', []))
+            osm_exclusion_check(old_id, poly, exclusions)
             if poly.intersects(reserves):
                 del background[old_id]
-                for i, piece in enumerate(set_back(poly, reserves)):
+                pieces = list(set_back(poly, reserves))
+                if old_id in review['pinned']:
+                    check_osm_loss(old_id, poly, pieces[0] if pieces else None, review['pinned'], report)
+                for i, piece in enumerate(pieces):
                     id = f'{old_id}-setback-{i}' if i else old_id
                     background[id] = {**old, 'id':id, 'polygon':rounded(list(piece.exterior.coords)[:-1]),
                                       'holes':[rounded(list(ring.coords)[:-1]) for ring in piece.interiors]}
     for model in buildings:
         old_id = f'osm-{model.get("osmId")}'
-        if model['id'] == f'hamasen-osm-{model.get("osmId")}' and old_id in legacy:
-            original = {key:value for key,value in legacy[old_id].items()
-                        if key not in {'frontage', 'holes', 'shopfronts', 'sharedWalls'}}
+        if model['id'] == f'hamasen-osm-{model.get("osmId")}' and (old_id in legacy or old_id in review['pinned']):
+            original = {key:value for key,value in legacy.get(old_id, {}).items()
+                        if key not in {'frontage','holes','shopfronts','sharedWalls','heightM','schematic','storeysBasis','_inferredStoreys'}}
             background[old_id] = {**original, **model, 'id':old_id}
         else:
             background[model['id']] = model
     context['background'] = list(background.values())
-    roads = [r for r in context['roads'] if not r['id'].startswith('hamasen-osm-')]
+    stored_outside = context.get('hamasen',{}).get('layoutReport',{}).get('outsideSources',{})
+    roads = [r for r in context['roads'] if not r['id'].startswith('hamasen-osm-') and r.get('sourceRoadId') not in stored_outside]
+    roads.extend(stored_outside.values())
     replacement_way_ids = {f'osm-{r["osmId"]}' for r, _, _ in road_segments}
     retained = []
     for road in roads:
@@ -870,8 +1365,22 @@ def add_context(structure, data, buildings, road_segments, infill):
                 segment_id = base_id if len(outside)==1 and '-outside-' in road['id'] else f'{base_id}-{i}'
                 retained.append({**road, 'id':segment_id, 'points':rounded(line.coords)})
     # The picture continues south of the collision boundary.
-    context['roads'] = [*retained, *(r for r, _, _ in road_segments), *(r for r, _, _ in ferry_roads(data,infill))]
-    rails = []
+    if measured:
+        outside,keep = [],[]
+        neighbors = [r for r,_,_ in [*road_segments,*shore_roads]]
+        owners = {w:key for key,c in corridors.items() if 'kerbM' in c for w in c.get('osmWayIds',[])}
+        for road in retained:
+            base,sep,_ = road['id'].partition('-outside-')
+            way = int(base[4:]) if sep and base.startswith('osm-') and base[4:].isdigit() else None
+            if way not in owners:
+                keep.append(road)
+                continue
+            report.setdefault('outsideSources',{})[road['id']] = dict(road)
+            outside.extend(outside_road_sections({**road,'osmId':way},owners[way],neighbors))
+        retained = [*keep,*outside]
+    context['roads'] = [*retained, *(r for r,_,_ in road_segments), *(r for r,_,_ in shore_roads)]
+    apply_road_markings(context['roads'], corridors)
+    rails = district_rails(data, context['roads'])
     ground = []
     for way in data['ways']:
         info = way['tags']
@@ -880,19 +1389,17 @@ def add_context(structure, data, buildings, road_segments, infill):
             for surface in parts(make_valid(Polygon(points)).intersection(DISTRICT), 'Polygon'):
                 if surface.area > 4:
                     ground.append({'kind':kind, 'polygon':rounded(list(surface.exterior.coords)[:-1])})
-        if info.get('railway') not in RAIL_KINDS or underground(info):
-            continue
-        for i, line in enumerate(parts(LineString(points).intersection(DISTRICT), 'LineString')):
-            if line.length > 1:
-                rails.append({'id': f'hamasen-rail-{way["id"]}-{i}', 'kind':info['railway'], 'points':rounded(line.coords)})
-    ground.extend([{'kind':'parking','polygon':infill['portalParking']},
-                   {'kind':'paving','polygon':infill['waterfrontPavement']},
-                   {'kind':'grass','polygon':infill['schoolGround']}])
+    ground.append({'kind':'paving','polygon':infill['waterfrontPavement']})
     ground.extend({'kind':'paving','polygon':polygon} for polygon in infill.get('quayPaving', []))
-    context['hamasen'] = {'ferryVisualGround':infill['ferryVisualGround'],'ferryHarbor':infill['ferryHarbor'],'ferryLand':infill['ferryLand'],'polygon': rounded(list(DISTRICT.exterior.coords)[:-1]), 'rails': rails, 'ground':ground,
+    ground.extend({'id':entry['id'], 'kind':entry['ground'], 'polygon':entry['polygon'],
+                   **{k:entry[k] for k in ('rowAxis','stalls','canopy') if k in entry}}
+                  for entry in review['exclusions'] if entry['ground'] is not None)
+    context['hamasen'] = {'measuredWidths':measured, 'layoutReport':report, 'ferryVisualGround':infill['ferryVisualGround'],'ferryHarbor':infill['ferryHarbor'],'ferryLand':infill['ferryLand'],'polygon': rounded(list(DISTRICT.exterior.coords)[:-1]), 'rails': rails, 'ground':ground,
         **{key:rounded(project(*row['ll']) for row in rows) for key, rows in data.get('contextPoints', {}).items()}}
     structure['sources']['hamasen'] = {**data['source'], 'file': str(SNAPSHOT.relative_to(ROOT)),
                                       'sha256': hashlib.sha256(SNAPSHOT.read_bytes()).hexdigest()}
+    structure['sources']['hamasen']['aerialReview'] = {'file':str(AERIAL_REVIEW.relative_to(ROOT)),
+                                                   'sha256':hashlib.sha256(AERIAL_REVIEW.read_bytes()).hexdigest()}
     if OVERTURE.exists():
         structure['sources']['hamasen']['overture'] = {**json.loads(OVERTURE.read_text(encoding='utf-8'))['source'],
             'file':str(OVERTURE.relative_to(ROOT)), 'sha256':hashlib.sha256(OVERTURE.read_bytes()).hexdigest()}
@@ -950,28 +1457,46 @@ def district_solid(buildings, *, margin=.30):
 
 
 def add_arcade_network(buildings, road_segments, nodes, street_nodes, node_at, edge, clear):
-    streets = [(r, line) for r, _, line in road_segments if r['name'] in ARCADE_STREETS and not r['bridge']]
+    corridors = json.loads(FACADES.read_text())['corridors']
+    arcade_ways = {way for c in corridors.values() if c.get('arcade', {}).get('present')
+                   for way in c['osmWayIds']}
+    streets = [(r, line) for r, _, line in road_segments if r.get('osmId') in arcade_ways and not r['bridge']]
     if not streets:
         return [], []
+    street_names = {r['id']:r['name'] for r, _, _ in road_segments}
+    names_by_way = {r['osmId']:r['name'] for r, _, _ in road_segments}
     road_index = STRtree([line for _, line in streets])
     spans = []
     for b in buildings:
+        front = b.get('frontage', {})
+        edge_roads = {item['edge']:item.get('roadId') for item in front.get('extraArcadeEdges', [])}
+        if front.get('cornerArcadeDepth'):
+            edge_roads[front['cornerEdge']] = front.get('cornerRoadId')
+        if front.get('arcadeDepth'):
+            edge_roads[front['edge']] = front.get('roadId')
         for face, depth in arcade_edges(b):
             length, at = frontage_frame(b, face)
             centre = at(length/2, 0)
-            options = []
-            for i in road_index.query(Point(centre).buffer(24)):
-                road, line = streets[int(i)]
-                target = line.interpolate(line.project(Point(centre)))
+            road_id = edge_roads.get(face) or ''
+            street = street_names.get(road_id)
+            if not street and road_id.startswith('hamasen-osm-'):
+                # A ferry frontage can face the visual continuation of the same OSM way.
+                way = road_id.removeprefix('hamasen-osm-').split('-')[0]
+                street = names_by_way.get(int(way)) if way.isdecimal() else None
+            if not street:
+                # Older structures did not record a road ID on secondary faces.
+                options = []
                 outward = at(length/2, -1)
-                distance = target.distance(Point(centre))
-                if distance < .1 or ((target.x-centre[0])*(outward[0]-centre[0]) +
-                                    (target.y-centre[1])*(outward[1]-centre[1])) < .55*distance:
+                for i in road_index.query(Point(centre).buffer(24)):
+                    road, line = streets[int(i)]
+                    target = line.interpolate(line.project(Point(centre)))
+                    distance = target.distance(Point(centre))
+                    if distance > .1 and ((target.x-centre[0])*(outward[0]-centre[0]) +
+                            (target.y-centre[1])*(outward[1]-centre[1])) >= .55*distance:
+                        options.append((distance, road['name']))
+                if not options:
                     continue
-                options.append((distance, road['name']))
-            if not options and b['id'] != 'hamasen-osm-310901110':
-                continue
-            street = min(options)[1] if options else '濱海一路'
+                street = min(options)[1]
             ends = [.48, length-.48]
             while ends[0]+1 < ends[1] and not clear(at(ends[0], depth*.55), at(ends[1], depth*.55)):
                 ends[0] += .20
@@ -979,9 +1504,12 @@ def add_arcade_network(buildings, road_segments, nodes, street_nodes, node_at, e
             points = tuple(at(u, depth*.55) for u in ends)
             if ends[1]-ends[0] < 1 or not clear(*points):
                 continue
-            shops = [(s['along'], at(s['along'], depth*.55)) for s in b.get('shopfronts', [])
-                     if s['edge'] == face and ends[0] < s['along'] < ends[1]
-                     and clear(points[0], at(s['along'], depth*.55)) and clear(at(s['along'], depth*.55), points[1])]
+            shops = []
+            for shop in b.get('shopfronts', []):
+                if shop['edge'] == face and ends[0] < shop['along'] < ends[1]:
+                    stand = shop.get('stand') or at(shop['along'], depth*.55)
+                    if clear(points[0], stand) and clear(stand, points[1]):
+                        shops.append((shop['along'],stand))
             spans.append((b['id'], street, face, points, shops))
 
     endpoints = [p for _, _, _, ends, _ in spans for p in ends]
@@ -1128,14 +1656,20 @@ def add_graph(graph, data, buildings, road_segments):
     def anchor(key, node, label, source, **extras):
         anchors[key] = {'node': node, 'label': label, 'source': source, **extras}
 
-    by_point = defaultdict(list)
-    for name, oid in STOP_WAYS.items():
-        by_point[oid].append((name, Point(node_point(STOP_POINTS[name]))))
+    from hamasen_bus_alignment import terminal_layout
     road_nodes = {}
     veh_p = set()
     walk_p = set()
     crossing_point = Point(node_point(7274325309))
     solid = district_solid(buildings)
+    by_road = defaultdict(list)
+    stops = {}
+    for name, oid in STOP_WAYS.items():
+        segments = [seg for seg in road_segments if seg[0]['osmId'] == oid and not seg[0]['bridge']
+                    and seg[0]['kind'] in VEHICLE_KINDS and seg[1].get('access') not in EXCLUDED_ACCESS]
+        road_id, axis, wait, extras = terminal_layout(name, node_point(STOP_POINTS[name]), segments, solid)
+        by_road[road_id].append((name, axis))
+        stops[name] = wait, extras
     # The south road marked through the ferry hall is intentionally absent
     # from the road graph; the authored sidewalk is its public approach.
     south_solid = unary_union([solid, *(Polygon(b['polygon']) for b in buildings if b.get('osmId') == 205060865)])
@@ -1146,9 +1680,7 @@ def add_graph(graph, data, buildings, road_segments):
             if info.get('access') in EXCLUDED_ACCESS or road['bridge']:
                 continue
             breaks = {0.0, line.length}
-            for name, point in by_point[oid]:
-                if line.distance(point) > 15:
-                    continue
+            for name, point in by_road[road['id']]:
                 where = line.project(point)
                 breaks.add(where)
                 road_nodes[name] = node_at(line.interpolate(where).coords[0], exact=True)
@@ -1205,9 +1737,9 @@ def add_graph(graph, data, buildings, road_segments):
         anchor('hamasen-rail-park', park, '哈瑪星鐵道園區前場', 'OSM node 11598582446 on way 914410234')
     stop_labels = {'hamasen-orange-stop': '哈瑪星站 1 號出口・橘1延', 'hamasen-campus-stop': '哈瑪星站 2 號出口・校園公車'}
     for name, oid in STOP_POINTS.items():
-        p = node_point(oid)
+        p, stop_fields = stops[name]
         idx = walk_link(p, veh_p|walk_p)
-        anchor(name, idx, stop_labels[name], f'OSM node {oid}', roadNode=road_nodes[name])
+        anchor(name, idx, stop_labels[name], f'OSM node {oid}', roadNode=road_nodes[name], **stop_fields)
     # Add the extension after the existing approaches so saved bus node
     # sequences and the original town graph retain their IDs.
     add_streets((row for row in road_segments if '-south' in row[0]['id']), clear_footprints=True)
@@ -1288,6 +1820,9 @@ def main():
         command = sub.add_parser(action)
         command.add_argument('--input', type=Path, default=path)
         command.add_argument('--output', type=Path, default=path)
+        if action == 'context':
+            command.add_argument('--corridor-widths', choices=('on','off'), default='on',
+                                 help='use measured corridor geometry, or the original OSM widths when off')
     args = parser.parse_args()
     if args.action == 'snapshot':
         write_json(SNAPSHOT, snapshot_from_xml(args.xml, args.retrieved_at), compact=True)
@@ -1296,26 +1831,43 @@ def main():
     infill = json.loads(INFILL.read_text())
     baseline = json.loads(args.input.read_text())
     if args.action == 'context':
-        buildings, roads = district(data, infill)
+        review = json.loads(AERIAL_REVIEW.read_text(encoding='utf-8'))
+        facades = json.loads(FACADES.read_text(encoding='utf-8'))
+        report = {'corridorWidths':args.corridor_widths, 'clipped':{}, 'omitted':{}}
+        exclusions = effective_exclusions(review, list(osm_buildings(data)))
+        measured = args.corridor_widths == 'on'
+        shore_roads = []
+        buildings, roads = district(data, infill, review=review, report=report, exclusions=exclusions,
+                                    corridors=facades['corridors'], measured=measured, generated_shore=shore_roads)
         structure, graph = baseline, json.loads(GRAPH.read_text())
         managed = {oid for oid, _, _, kind, _ in osm_buildings(data) if kind == 'way'}
         managed_ids = {f'osm-{oid}' for oid in managed}
         legacy_ids = {b['id'] for b in structure['context']['background'] if b['id'].startswith('osm-')}
+        legacy_ids.update(k for k in review['pinned'] if k.startswith('osm-'))
         protected = [Polygon(b['polygon'],b.get('holes',[])) for key in ('landmarks','background')
                      for b in structure['context'][key]
                      if not b['id'].startswith('hamasen-') and b.get('osmId') not in managed
                      and b['id'] not in managed_ids]
-        shore_roads = list(ferry_roads(data, infill))
-        reserve = street_reserve([*roads, *shore_roads], temple_plaza(data))
-        additions, report = fill_streets(ROOT, infill, buildings, roads, graph, protected, rounded, street_margin, reserve)
+        reserve = street_reserve([*roads, *shore_roads])
+        additions = fill_streets(ROOT, infill, review, buildings, graph, protected, reserve, exclusions, report,
+                                 facades['corridors'], set_back, plaza=temple_plaza(data))
         buildings += additions
-        print('Infill:', json.dumps(report, ensure_ascii=False))
+        print(f'Infill: {len(additions)} reviewed footprints')
         print('Source recoveries:', [b['id'] for b in buildings if b.get('sourceRecovery')])
-        evidence = json.loads(FACADES.read_text(encoding='utf-8'))['buildings']
-        pois, shopfronts = place_shopfronts(buildings, *style_streets(buildings, [*roads,*shore_roads], evidence), legacy_ids)
-        shore_buildings = list(ferry_background(data,infill,[*roads,*shore_roads]))
+        evidence = dict(facades['buildings'])
+        for house in review['houses']:
+            evidence[house['id']] = {**evidence.get(house['id'], {}), 'commercial':house.get('commercial')}
+        styled = style_streets(buildings, [*roads,*shore_roads], evidence, facades['corridors'])
+        pois, shopfronts = place_shopfronts(buildings, *styled, legacy_ids, evidence)
+        shore_buildings = list(ferry_background(data, infill, [*roads,*shore_roads], review, exclusions))
         print(f'Source-backed visual context south of play boundary: {len(shore_buildings)} buildings')
-        result = add_context(baseline, data, buildings+shore_buildings, roads, infill)
+        result = add_context(baseline, data, buildings+shore_buildings, roads, infill, review, exclusions, report,
+                             facades['corridors'], shore_roads=shore_roads)
+        select_shop_stands(result['context'], shopfronts)
+        present = {row['id'] for row in result['context']['background']}
+        missing = set(review['pinned'])-present
+        if missing:
+            raise ValueError(f'Missing pinned Hamasen buildings: {sorted(missing)}')
         if args.output == STRUCTURE:
             write_json(POIS, pois)
             write_json(SHOPFRONTS, shopfronts)

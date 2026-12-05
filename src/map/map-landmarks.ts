@@ -5,6 +5,9 @@ export interface HamasenPoi {
   position: MapPoint;
   approach: [number, number, number];
   labelHeight: number;
+  /** Far silhouettes off the map sheet only: where the scene label floats (position stays on the sheet) and how far away it still shows. */
+  labelPosition?: MapPoint;
+  labelDistance?: number;
   street: string;
   buildingIds: string[];
 }

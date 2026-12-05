@@ -147,12 +147,15 @@ def wude(api):
         hip_ridge(lm,4.94,width+1.4,depth+1.52,1.66,width-10.9,roof,dark,cells=9)
         # Entrance porch and its four paired columns.
         lm.box(0,front-1.33,.21,6.91,3.05,.24,cream,col=True,walk=True)
+        # Paired washed-pebble columns, each pair on one tall square pedestal (2026 photographs).
+        pebble = lm.solid('#a6a7a0')
         for y in [front-2.61,front-.63]:
-            for x in [-2.76,-2.27,2.27,2.76]:
-                lm.box(x,y,.45,.40,.43,.23,cream,col=True)
-                lm.cyl(x,y,.68,.153,2.06,9,cream,cream,r2=.139)
-                lm.box(x,y,2.73,.38,.39,.19,cream)
-                lm.col(x,y,.67,.31,.31,2.25)
+            for x in [-2.515,2.515]:
+                lm.box(x,y,.45,1.00,.50,.90,pebble)
+                for dx in [-.245,.245]:
+                    lm.cyl(x+dx,y,1.35,.19,1.38,9,pebble,r2=.175)
+                lm.box(x,y,2.73,.94,.44,.19,pebble)
+                lm.col(x,y,.45,1.00,.50,2.47)
         door = lm.tile('entry lattice','lattice',(2,2),bg='#353834',bar='#634533',n=8)
         face_strip(lm,-1.48,1.48,front-.08,.45,2.60,door)
         profile = [(-3.55,3.10),(-2.94,3.03),(-2.34,3.14),(-1.73,3.38),(-1.13,3.77),
@@ -203,7 +206,7 @@ def wude(api):
     return lm
 
 
-def temple_roof(lm, cx, cy, z, width, depth, rise, roof, enamel, gold, blue, ornaments=1):
+def temple_roof(lm, cx, cy, z, width, depth, rise, roof, enamel, gold, blue, ornaments=1, crest=()):
     """Splayed eaves and ridge finials with a few short segments per curve."""
     with lm.at(cx,cy,z):
         xs = [-.5,-.44,-.33,0,.33,.44,.5]
@@ -247,6 +250,14 @@ def temple_roof(lm, cx, cy, z, width, depth, rise, roof, enamel, gold, blue, orn
                 zz = rise+.09+t*t*.31
                 lm.cyl(x,0,zz,.17,.32+(k%2)*.19,5,blue if k%2 else gold,enamel,r2=.08)
                 beam(lm,(x-.23,-.04,zz+.10),(x+.24,.04,zz+.31),.11,blue)
+            # Cut-and-paste porcelain figures: a row of tapered blades standing on the ridge, tallest
+            # toward the upturned ends, so the roof reads as a serrated outline from the forecourt.
+            for k in range(len(crest) and 7):
+                t = (k+.5)/7
+                x = side*width*(.04+.37*t)
+                (a,h),(b,hh) = next((p,q) for p,q in zip(ridge,ridge[1:]) if p[0] <= abs(x) <= q[0])
+                foot = h+(hh-h)*(abs(x)-a)/(b-a)+.06
+                lm.cyl(x,0,foot,.25,.78+.50*t+(k%2)*.30,4,crest[k%len(crest)],r2=.06)
         lm.cyl(0,0,rise,.22,.68,7,gold,enamel,r2=.08)
 
 
@@ -294,10 +305,10 @@ def temple(api):
         lm.cyl(x,-11.04,.63,.44,3.31,9,stone,stone)
         lm.cyl(x,-11.04,.62,.53,.40,8,pale,pale)
         lm.col(x,-11.04,.62,1.02,1.02,3.33)
-        for j in range(10):
+        for j in range(5):
             a=j*math.pi*.59; b=(j+1)*math.pi*.59
-            beam(lm,(x+.455*math.cos(a),-11.04+.455*math.sin(a),.94+j*.266),
-                 (x+.455*math.cos(b),-11.04+.455*math.sin(b),.94+(j+1)*.266),.20,dragon)
+            beam(lm,(x+.455*math.cos(a),-11.04+.455*math.sin(a),.94+j*.532),
+                 (x+.455*math.cos(b),-11.04+.455*math.sin(b),.94+(j+1)*.532),.22,dragon)
         lm.lion(x,-11.29,3.05,.4,.43,dragon,pale)
     for x in [-8.55,8.55]:
         lm.box(x,-10.31,.62,3.24,.62,3.22,stone,col=True)
@@ -306,9 +317,10 @@ def temple(api):
     for x in [-4.80,0,4.80]:
         lm.box(x,-7.11,.64,2.86 if x else 4.14,.23,2.86,wood)
         lm.box(x,-7.28,3.47,3.07 if x else 4.22,.21,.33,plaque)
-    for x in [i*1.11 for i in range(-10,11)]:
-        lm.box(x,-11.20,3.81,.33,.30,.35,red)
-        lm.box(x,-11.31,4.11,.51,.40,.19,gold)
+    # The bracket row under the front eave is a solid band: one painted box.
+    brackets = lm.tile('bracket row','stripes',(4,1),colors=['#b24935','#b24935','#5a2a24']*7)
+    lm.box(0,-11.22,3.81,22.71,.34,.32,brackets,gold,cell=(7.57,.32),bottom=red)
+    lm.box(0,-11.29,4.11,22.90,.48,.19,gold,bottom=gold)
     lm.box(0,-11.46,3.16,1.02,.23,1.34,dark)
     face_strip(lm,-.435,.435,-11.58,3.24,4.24,sign)
     face_strip(lm,-.32,.32,-11.585,4.24,4.44,crown)
@@ -316,11 +328,12 @@ def temple(api):
     for x in [-6.25,6.25]:
         lm.box(x,-15.44,.10,1.03,1.36,.50,stone,col=True)
         lm.lion(x,-15.44,.59,0,.77,stone,gold)
+    figures = [blue,gold,teal,vermilion,green]
     temple_roof(lm,-.6,2.8,5.17,27.2,23.2,2.8,clay,vermilion,gold,blue,ornaments=2)
-    temple_roof(lm,-1.4,3.75,7.55,15.6,14.8,2.18,clay,vermilion,gold,blue,ornaments=2)
+    temple_roof(lm,-1.4,3.75,7.55,15.6,14.8,2.18,clay,vermilion,gold,blue,ornaments=2,crest=figures)
     for x in [-7.90,0,7.90]:
         z = 5.11 if x == 0 else 4.46
-        temple_roof(lm,x,-10.32,z,9.04,7.24,1.38,clay,vermilion,gold,blue,ornaments=2)
+        temple_roof(lm,x,-10.32,z,9.04,7.24,1.38,clay,vermilion,gold,blue,ornaments=2,crest=figures)
         for side in [-1,1]:
             ridge = [(x+side*u,-10.29,z+h) for u,h in
                      [(.34,1.54),(.68,2.02),(1.12,2.06),(1.62,1.79),(2.12,1.87),(2.55,2.49),(2.84,2.57)]]
@@ -441,9 +454,12 @@ def exit_one(api):
     lm.box(8.03,-2.07,9.36,4.91,16.25,.16,silver)
     for x in [-4.42,.33,5.21]:
         face_strip(lm,x-1.80,x+1.80,12.68,3.50,7.58,louvre,back=True)
+    # Dark vertical louvres on the tower: three panels toward the forecourt, one toward the street.
+    tower_louvre = lm.tile('tower louvre','louvre',(2,2),color='#3d4446',line='#59625f',n=12,vertical=True)
     with lm.at(rot=math.pi/2):
         for a,b in [(-8.67,-3.58),(-3.23,2.28),(2.57,5.39)]:
-            face_strip(lm,a,b,-5.584,4.77,8.84,louvre,back=True)
+            face_strip(lm,a,b,-5.584,4.77,8.84,tower_louvre,back=True)
+    face_strip(lm,7.20,8.86,-10.19,4.30,8.84,tower_louvre)
     station_lanes(lm,front,10.6,concrete,metal,dark,glass)
     forecourt_steps(lm,front,concrete,7.18,2.97)
     lm.box(-6.12,front+3.78,.09,1.22,7.25,.79,concrete,col=True)
@@ -490,7 +506,7 @@ def exit_two(api):
             lm.box(x,y,1.14,.10,.082,2.28,metal)
         for z in [1.16,2.42,3.30]:
             lm.box(x,(front+.70+back)/2,z,.12,back-front-.70,.076,metal)
-        lm.box(x,front+8.94,3.40,.265,17.1,.26,louvre)
+        lm.box(x,front+8.94,2.78,.265,17.1,.88,louvre)
     lm.box(0,back,.01,11.58,.32,1.15,concrete,col=True)
     lm.col(0,back,1.16,11.52,.14,2.28)
     for x in [i*1.43 for i in range(-4,5)]:
@@ -568,8 +584,10 @@ def light_rail(api):
                     x = profile[0][0]+.06  # Put the first crossbar under the raised canopy.
                 (a,z0),(b,z1) = next((p,q) for p,q in zip(profile,profile[1:]) if p[0]<=x<=q[0])
                 z = z0+(z1-z0)*(x-a)/(b-a)-.33
-                lm.cyl(x,outer,.26,.087,z-.26,7,silver,silver)
-                lm.col(x,outer,.26,.18,.18,z-.26)
+                # Stout white columns, flared under the edge beam (0.42 m, C14 photographs).
+                lm.cyl(x,outer,.26,.21,z-.62,8,silver)
+                lm.cyl(x,outer,z-.36,.21,.36,8,silver,silver,r2=.27)
+                lm.col(x,outer,.26,.42,.42,z-.26)
                 lm.box(x,0,z-.095,.11,width-.20,.12,silver,bottom=silver)
             # White railings follow both approach ramps, with an open path from each end.
             rail_runs = [(-end+2,end-2,.26,.26)] if index else [
@@ -683,18 +701,31 @@ def railway_museum(api):
         for y in [-4.58,4.58]:
             lm.box(0,y,.42,69.8,.11,.019,lm.solid('#d8c8a0'))
         with lm.at(rot=math.pi/2):
-            roof_along_y(lm,[(-4.97,3.99),(-3.02,4.34),(-1.3,4.49),(0,4.54),
-                              (1.3,4.49),(3.02,4.34),(4.97,3.99)],-35.24,35.24,canopy,metal,.145)
-        for x in [-32,-24,-16,-8,0,8,16,24,32]:
+            # Barrel-vaulted canopy, 1.16 m rise over the 9.9 m span.
+            roof_along_y(lm,[(-4.97,3.99),(-3.60,4.55),(-1.90,5.00),(0,5.15),
+                              (1.90,5.00),(3.60,4.55),(4.97,3.99)],-35.24,35.24,canopy,metal,.145)
+        posts=[-32,-24,-16,-8,0,8,16,24,32]
+        for x in posts:
             for side in [-1,1]:
                 y=side*3.84
-                lm.box(x,y,.42,.18,.21,3.72,metal,col=True)
+                # The post runs up into the raised canopy; its collision keeps the former height.
+                lm.box(x,y,.42,.18,.21,3.91,metal)
+                lm.col(x,y,.42,.18,.21,3.72)
                 lm.box(x,y,.42,.37,.35,.31,plinth)
-                pts=[(y,3.11),(y*.96,3.48),(y*.85,3.73),(y*.70,3.88),(y*.56,3.93)]
+                # Curved rib from the post to the crown, under the vault.
+                pts=[(y,3.20),(y*.86,4.02),(y*.50,4.62),(0,4.92)]
                 for (a,z),(b,zz) in zip(pts,pts[1:]):
                     beam(lm,(x,a,z),(x,b,zz),.102,metal)
-                beam(lm,(x,side*3.92,3.92),(x,0,4.42),.095,metal)
             beam(lm,(x,-4.75,3.91),(x,4.75,3.91),.130,metal)
+        # Longitudinal arched girders between neighbouring posts, as solid spandrels seen from both sides.
+        for x,xx in zip(posts,posts[1:]):
+            arc=[(x+.09+(xx-x-.18)*k/6,3.20+.62*math.sin(math.pi*k/6)) for k in range(7)]
+            for side in [-1,1]:
+                y=side*3.84
+                for (a,z),(b,zz) in zip(arc,arc[1:]):
+                    girder=[(a,y,z),(b,y,zz),(b,y,4.31),(a,y,4.31)]
+                    lm.face(girder,metal)
+                    lm.face(girder[::-1],metal)
         for x in [-24,-11,3,17]:
             lm.box(x,-3.22,.81,2.55,.49,.10,wood)
             for z in [1.06,1.23]:
@@ -709,12 +740,12 @@ def railway_museum(api):
             with lm.at(x,0,0,math.pi/2):
                 lm.box(0,0,2.71,2.55,.14,.97,wood)
                 for i in [-.93,.93]:
-                    lm.box(i,0,3.58,.08,.081,.62,metal)
+                    lm.box(i,0,3.58,.08,.081,1.42,metal)
                 for side in [-1,1]:
                     face_strip(lm,-1.24,1.24,side*.075,3.08,3.61,label,back=side>0)
                     face_strip(lm,-1.24,1.24,side*.075,2.83,3.08,year,back=side>0)
         with lm.at(26.2,0,3.22):
-            beam(lm,(0,0,.24),(0,0,.95),.073,metal)
+            beam(lm,(0,0,.24),(0,0,1.78),.073,metal)
             # Face and hands of the platform clock, perpendicular to the platform axis.
             with lm.at(rot=math.pi/2):
                 circle = [(.30*math.cos(i*math.tau/12),0,.30*math.sin(i*math.tau/12)) for i in range(12)]
@@ -782,38 +813,40 @@ def elementary_school(api):
                       shape='semi', frame='#bc826f', parapet='#f1ece2', lit='off')
     tower_window = lm.tile('white lattice arch', 'arch', (3,3), wall='#a55440', box=(.11,.10,.89,.98),
                            frame='#96a09f', mullions=True, lit='off')
-    # Left teaching wings: one bay per arch and a narrow band at the third level.
+    # Left teaching wings, four storeys (2018 rebuild): arcade, arched balcony and two window levels,
+    # with white bands under the third floor, under the fourth and at the eaves.
     for x,y,w,d in [(-30.4,-7.6,27.0,24.7),(-6.5,2.2,20.3,21.7)]:
-        for z,h,tile in [(.02,3.25,arcade),(3.27,3.15,balcony),(6.42,3.18,window)]:
+        for z,h,tile in [(.02,3.25,arcade),(3.27,3.15,balcony),(6.42,3.18,window),(9.60,3.18,window)]:
             lm.box(x,y,z,w,d,h,tile,white,cell=(3.15,h))
         lm.box(x,y,6.30,w+.24,d+.24,.22,white)
-        lm.box(x,y,9.43,w+.12,d+.12,.24,white)
-        lm.gable(x,y,9.65,w,d,1.42,roof,brick,over=.36,cells=6)
-        lm.col(x,y,0,w,d,9.65)
+        lm.box(x,y,9.48,w+.24,d+.24,.22,white)
+        lm.box(x,y,12.61,w+.12,d+.12,.24,white)
+        lm.gable(x,y,12.83,w,d,1.42,roof,brick,over=.36,cells=6)
+        lm.col(x,y,0,w,d,12.83)
     for x,y in [(-41.0,-16.2),(-19.5,-15.25)]:
-        lm.box(x,y,.02,4.9,10.2,11.22,brick,col=True)
-        for z in [2.6,5.41,8.35]:
+        lm.box(x,y,.02,4.9,10.2,14.40,brick,col=True)
+        for z in [2.6,5.41,8.35,11.53]:
             lm.box(x,y,z,5.0,10.24,.28,white)
             face_strip(lm,x-1.85,x+1.85,y-5.114,z+.28,z+1.53,window)
-        lm.gable(x,y,11.24,5.0,10.2,1.28,roof,brick,along_x=False,over=.21)
+        lm.gable(x,y,14.42,5.0,10.2,1.28,roof,brick,along_x=False,over=.21)
         for side in [-1,1]:
-            beam(lm,(x,y-5.32,12.52),(x+side*2.71,y-5.32,11.23),.17,white)
+            beam(lm,(x,y-5.32,15.70),(x+side*2.71,y-5.32,14.41),.17,white)
     # Deep central gabled entrance block. The base is an actual open bay.
     x, front, back = 10.7, -17.18, 26.90
-    lm.box(x,(front+back)/2,5.65,14.15,back-front,6.0,brick,col=True,cell=(3.4,3))
-    lm.gable(x,(front+back)/2,11.65,14.15,back-front,2.28,roof,brick,
+    lm.box(x,(front+back)/2,5.65,14.15,back-front,9.18,brick,col=True,cell=(3.4,3))
+    lm.gable(x,(front+back)/2,14.83,14.15,back-front,2.28,roof,brick,
              along_x=False,over=.34,cells=9)
     for side in [-1,1]:
         lm.box(x+side*6.16,(front+back)/2,.02,1.85,back-front,5.68,brick,col=True,cell=(2.8,2.8))
         lm.box(x+side*5.98,front-.29,.02,1.53,.81,5.72,white,col=True)
         lm.cyl(x+side*2.95,front+2.65,.10,.32,4.64,8,white,white)
         lm.col(x+side*2.95,front+2.65,.10,.63,.63,4.64)
-        beam(lm,(x,front-.36,13.93),(x+side*7.48,front-.36,11.64),.24,gray)
-        for z in [7.64,9.62,10.19]:
+        beam(lm,(x,front-.36,17.11),(x+side*7.48,front-.36,14.82),.24,gray)
+        for z in [7.64,10.80,13.37]:
             lm.box(x+side*5.14,front-.038,z,3.69,.11,.17,gray)
     lm.box(x,front-.29,4.48,13.51,.82,1.55,white)
     lm.box(x,(front+back)/2,.01,10.6,back-front,.16,pavers,pavers,cell=(4,4),col=True,walk=True)
-    face_strip(lm,x-4.28,x+4.28,front-.08,6.01,11.40,tower_window)
+    face_strip(lm,x-4.28,x+4.28,front-.08,6.20,13.90,tower_window)
     school_name = paint_sign(lm,'高雄市鼓山區鼓山國民小學','#f5f3eb','#44464c',
                              span=(8,1),serif=True,aspect=11)
     face_strip(lm,x-5.43,x+5.43,front-.712,4.92,5.91,school_name)

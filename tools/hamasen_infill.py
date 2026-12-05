@@ -1,10 +1,11 @@
-"""Photo-bounded street infill. Road, landmark and resident geometry are placement constraints."""
-from collections import Counter
+"""Generate reviewed Hamasen houses and preserve walking access and shared walls."""
 import json
 import math
 
+from shapely import affinity
 from shapely.geometry import LineString, Point, Polygon
-from shapely.ops import transform, unary_union
+from shapely.geometry.polygon import orient
+from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 
@@ -22,7 +23,7 @@ def resident_paths(source):
         yield resident['id'], LineString(resident['route'])
 
 
-def landmark_polygons(root, *, margin=.45, walking=False):
+def landmark_polygons(root, *, margin=.45, walking=False, include_pads=True):
     folder = root/'public/models/landmarks'
     placements = json.loads((folder/'placements.json').read_text())
     for name, placement in placements.items():
@@ -40,120 +41,189 @@ def landmark_polygons(root, *, margin=.45, walking=False):
             s, c = math.sin(item['yaw']), math.cos(item['yaw'])
             yield Polygon([world(u+a*c+b*s, v-a*s+b*c)
                            for a,b in [(-w/2,-d/2),(w/2,-d/2),(w/2,d/2),(-w/2,d/2)]]).buffer(margin)
-        if not walking and placement.get('levelPad'):
+        if include_pads and not walking and placement.get('levelPad'):
             yield Polygon([world(*point) for point in placement['levelPad']])
 
 
-def fill_streets(root, evidence, models, roads, graph, protected, round_points, street_margin, street_reserves):
-    """Use only confirmed roof bands. Generate one solid footprint per 4–6 m bay."""
-    bands = unary_union([Polygon(p) for p in evidence['frontageBands']])
-    residents = json.loads((root/'data/sources/hamasen/content-final.json').read_text())
-    centres = [row['p'][::2] for row in graph['nodes']]
-    # The generated arcade/POI edges may sit beneath roofs. Reserve the immutable
-    # campus edge prefix here. The district streets already have their own masks.
-    route_clearance = [LineString([centres[a], centres[b]]).buffer(GRAPH_CLEARANCE)
-                       for a,b,*_ in graph['edges'][:graph.get('hamasen', {}).get('baseEdges', len(graph['edges']))]
-                       if max(centres[a][0], centres[b][0]) >= 240 and max(centres[a][1], centres[b][1]) >= 135]
-    exclusion = unary_union([street_reserves, *route_clearance, *landmark_polygons(root),
-                             *(path.buffer(RESIDENT_CLEARANCE) for _, path in resident_paths(residents)),
-                             *(LineString(path).buffer(.60) for path in evidence['shopApproaches']),
-                             *protected, Polygon(evidence['portalParking']), Polygon(evidence['schoolGround'])])
-    footprints = [Polygon(b['polygon'], b.get('holes', [])) for b in models]
-    keep = STRtree(footprints)
-    generated = []
-    occupied = []
-    report = Counter()
-    for trace in evidence.get('shopFootprints', []):
-        polygon = Polygon(trace['polygon'])
-        if polygon.intersects(exclusion) or any(polygon.intersects(footprints[int(i)]) for i in keep.query(polygon)):
-            raise ValueError(f'Photo-based approach for {trace["shop"]} overlaps existing access or a footprint')
-        model = {'id':f'hamasen-infill-shop-{trace["shop"]}', 'name':None, 'district':'hamasen',
-                 'polygon':trace['polygon'], 'synthetic':True, 'street':trace['street'], 'storeys':trace['levels'],
-                 'heightM':trace['heightM'], 'facade':'shophouse', 'tone':'tile', 'roofShape':trace['roofShape'],
-                 'frontage':{'edge':0, 'commercial':True}}
-        generated.append(model)
-        occupied.append(polygon)
-        report[trace['street']] += 1
-    for trace in evidence.get('tracedRows', []):
-        polygon = Polygon(trace['polygon'])
-        if (polygon.intersects(exclusion)
-            or any(polygon.intersects(footprints[int(i)]) for i in keep.query(polygon))
-            or any(polygon.intersects(other) for other in occupied)):
-            raise ValueError(f'Photo-based street house {trace["id"]} overlaps existing access or a footprint')
-        generated.append({
-            'id':f'hamasen-infill-r3-{trace["id"]}', 'name':None, 'district':'hamasen',
-            'polygon':trace['polygon'], 'synthetic':True, 'street':trace['street'], 'storeys':trace['levels'],
-            'heightM':round(3.12*trace['levels']+.18,2), 'facade':'shophouse', 'tone':'tile', 'roofShape':'flat',
-            'frontage':{'edge':0, 'commercial':trace['street'] in SHOP_STREETS},
-        })
-        occupied.append(polygon)
-        report[trace['street']] += 1
-    for road, _, line in roads:
-        if road['name'] not in SHOP_STREETS or road['bridge']:
+def reviewed_footprint(model_id, polygon, verdict, pinned, exclusions, reserve, set_back, report, *, house=False):
+    """Return the surviving shell of one reviewed ID, recording losses on the input footprint."""
+    if verdict not in {'keep', 'move'} or not polygon.is_valid or polygon.area <= 0:
+        raise ValueError(f'{model_id}: invalid reviewed footprint or verdict {verdict!r}')
+    overlap = polygon.intersection(exclusions).area
+    before = polygon.area
+    if overlap > .2 * before:
+        if pinned or (house and verdict == 'keep'):
+            raise ValueError(f'{model_id}: exclusion covers {overlap:.2f} m² ({overlap/before:.1%}); revisit the review')
+        report['omitted'][model_id] = {'reason': 'exclusion-over-20pct', 'beforeM2': before, 'afterM2': 0}
+        return None
+
+    # Use one difference so that the 14 m² fragment test sees the combined cut.
+    obstacles = reserve.union(exclusions.intersection(polygon)) if overlap else reserve
+    piece = max(set_back(polygon, obstacles), key=lambda p: p.area, default=None)
+    if house and piece is not None and piece.area >= 14 and not piece.equals(polygon):
+        piece = retain_street_front(piece, polygon)
+    if house and piece is not None and piece.area < 14:
+        piece = None
+    after = piece.area if piece is not None else 0.0
+    if pinned:
+        loss = before if piece is None else polygon.difference(piece).area
+        if piece is None or loss > 2 or loss > .05*before:
+            raise ValueError(f'{model_id}: pinned footprint lost {loss:.3f} m² ({loss/before:.2%})')
+    if piece is None or abs(before-after) > 1.e-6:
+        reason = 'exclusion' if overlap else 'setback'
+        if piece is None:
+            reason += '-no-viable-piece'
+        report['omitted' if piece is None else 'clipped'][model_id] = {
+            'reason': reason, 'beforeM2': round(before, 4), 'afterM2': round(after, 4)}
+    return piece
+
+
+def house_ring(piece, original, *, long_front=False):
+    """Restore the reviewed street-facing edge after GEOS splits or rotates a ring."""
+    ring = list(orient(piece, sign=1 if Polygon(original).exterior.is_ccw else -1).exterior.coords)[:-1]
+    first, second = original[:2]
+    reference = LineString([first, second])
+    vx, vz = second[0]-first[0], second[1]-first[1]
+    def front_distance(i):
+        a, b = ring[i], ring[(i+1) % len(ring)]
+        edge = LineString([a, b])
+        cosine = ((b[0]-a[0])*vx + (b[1]-a[1])*vz)/(edge.length*reference.length)
+        # A clipped wing can retain several collinear pieces of its long gallery.
+        if long_front:
+            return -cosine * edge.length
+        return (cosine < .65, edge.length < 2.99,
+                edge.interpolate(.5, normalized=True).distance(reference), -edge.length)
+    start = min(range(len(ring)), key=front_distance)
+    return [[round(x, 3), round(z, 3)] for x,z in ring[start:]+ring[:start]]
+
+
+def retain_street_front(piece, original):
+    """A taper can notch the entire front into slivers. Recess to the nearest full facade."""
+    shell = list(original.exterior.coords)[:-1]
+    if math.dist(*house_ring(piece, shell)[:2]) >= 2.99:
+        return piece
+    (x,z), (u,v) = shell[:2]
+    length = math.hypot(u-x,v-z)
+    tx,tz = (u-x)/length,(v-z)/length
+    nx,nz = (-tz,tx) if original.exterior.is_ccw else (tz,-tx)
+    depths = sorted({(a-x)*nx + (b-z)*nz for a,b in piece.exterior.coords})
+    reach = original.length + 1
+    def at(along, depth):
+        return x+along*tx+depth*nx, z+along*tz+depth*nz
+    for depth in depths:
+        if depth < 0:
             continue
-        for segment, (a,b) in enumerate(zip(line.coords, list(line.coords)[1:])):
-            length = math.dist(a,b)
-            if length < 5:
+        # Just beyond a notch vertex, the front becomes a single straight edge.
+        face = depth + .002
+        behind = Polygon([at(-reach,face),at(reach,face),at(reach,reach),at(-reach,reach)])
+        cut = piece.intersection(behind)
+        if cut.geom_type == 'Polygon' and cut.area >= 14 and math.dist(*house_ring(cut,shell)[:2]) >= 2.99:
+            return cut
+    return None
+
+
+def shared_house_walls(houses):
+    """Hide a complete shared edge, up to the lower of the two roof heights."""
+    edges = []
+    records = []
+    for house in houses:
+        ring = house['polygon']
+        for index, (a, b) in enumerate(zip(ring, ring[1:] + ring[:1])):
+            edges.append(LineString([a, b]))
+            records.append((house, index))
+    tree = STRtree(edges)
+    for i, edge in enumerate(edges):
+        house, index = records[i]
+        a, b = edge.coords
+        for j in tree.query(edge.buffer(.15)):
+            other, other_index = records[j]
+            if j <= i or other is house:
                 continue
-            tx,tz = (b[0]-a[0])/length, (b[1]-a[1])/length
-            for side in (-1,1):
-                nx,nz = -tz*side,tx*side
-                minimum = road['width']/2+street_margin(road)+.03
-                def points(u0, u1, near, far):
-                    return [(a[0]+tx*u+nx*v, a[1]+tz*u+nz*v)
-                            for u,v in [(u0,near),(u1,near),(u1,far),(u0,far)]]
-                scan = Polygon(points(0,length,minimum,minimum+18))
-                neighbours = [footprints[int(i)] for i in keep.query(scan, predicate='intersects')]
-                # Existing front edges contribute a setback only if they are genuinely in this row.
-                row_edges = []
-                for poly in neighbours:
-                    strip = poly.intersection(scan)
-                    if strip.is_empty or strip.area < 7:
-                        continue
-                    local = transform(lambda x,z: ((x-a[0])*tx+(z-a[1])*tz,
-                                                    (x-a[0])*nx+(z-a[1])*nz), strip)
-                    lo, setback, hi, _ = local.bounds
-                    if minimum <= setback <= minimum+5:
-                        row_edges.append((lo, hi, setback))
-                count = max(1, round(length/5))
-                width = length/count
-                if not 4 <= width <= 6:
-                    continue
-                last = None
-                for i in range(count):
-                    u0,u1 = i*width,(i+1)*width
-                    middle = (u0+u1)/2
-                    adjacent = sorted((max(lo-middle,middle-hi,0),d) for lo,hi,d in row_edges)
-                    setback = adjacent[0][1] if adjacent and adjacent[0][0] < 13 else minimum+.45
-                    # Quantize offsets so bays with the same street line share their edge.
-                    setback = minimum+round((setback-minimum)*2)/2
-                    free = None
-                    for near in dict.fromkeys((setback, minimum, minimum+.50)):
-                        for depth in (10.0, 8.2, 6.6):
-                            poly = Polygon(round_points(points(u0,u1,near,near+depth)))
-                            if (bands.intersection(poly).area < poly.area*.82 or poly.intersects(exclusion)
-                                or any(poly.intersection(other).area > .002 for other in [*neighbours,*occupied])):
-                                continue
-                            free = poly
-                            break
-                        if free is not None:
-                            break
-                    if free is None:
-                        last = None
-                        continue
-                    polygon = list(free.exterior.coords)[:-1]
-                    identity = f'{road["id"].removeprefix("hamasen-osm-")}-{segment}-{side+1}-{i}'
-                    levels = 2+(int(road['osmId'])+segment+i*11+(side+1)*3)%3
-                    model = {'id':f'hamasen-infill-{identity}', 'name':None, 'district':'hamasen',
-                             'polygon':polygon, 'synthetic':True, 'street':road['name'], 'storeys':levels,
-                             'heightM':round(3.12*levels+.15+(i%4)*.14, 2), 'facade':'shophouse',
-                             'tone':'tile','roofShape':'flat', 'frontage':{'edge':0,'commercial':True}}
-                    if last is not None and last['polygon'][1] == polygon[0] and last['polygon'][2] == polygon[3]:
-                        shared = min(model['heightM'],last['heightM'])
-                        last.setdefault('sharedWalls', {})['1'] = shared
-                        model.setdefault('sharedWalls', {})['3'] = shared
-                    occupied.append(free)
-                    generated.append(model)
-                    report[road['name']] += 1
-                    last = model
-    return generated, report
+            c, d = edges[j].coords
+            if min(max(math.dist(a,c), math.dist(b,d)), max(math.dist(a,d), math.dist(b,c))) <= .15:
+                height = min(house['heightM'], other['heightM'])
+                for model, face in ((house, index), (other, other_index)):
+                    walls = model.setdefault('sharedWalls', {})
+                    walls[str(face)] = max(height, walls.get(str(face), 0))
+
+
+def house_reserve(root, infill, graph, protected, street_reserves):
+    """Preserve the immutable graph, approaches, landmarks and resident walking paths."""
+    centres = [row['p'][::2] for row in graph['nodes']]
+    base_edges = graph.get('hamasen', {}).get('baseEdges', len(graph['edges']))
+    paths = [LineString([centres[a], centres[b]]).buffer(GRAPH_CLEARANCE)
+             for a,b,*_ in graph['edges'][:base_edges]
+             if max(centres[a][0], centres[b][0]) >= 240 and max(centres[a][1], centres[b][1]) >= 135]
+    residents = json.loads((root/'data/sources/hamasen/content-final.json').read_text())
+    access = unary_union([*protected, *paths, *landmark_polygons(root),
+                          *(path.buffer(RESIDENT_CLEARANCE) for _, path in resident_paths(residents)),
+                          *(LineString(path).buffer(.60) for path in infill['shopApproaches'])])
+    return access.union(street_reserves)
+
+
+def house_obstacles(polygon, reserve, footprints, tree):
+    occupied = [footprints[j] for j in tree.query(polygon) if polygon.intersection(footprints[j]).area > .05]
+    return reserve.union(unary_union(occupied)) if occupied else reserve
+
+
+def temple_walkway(root):
+    # The paving from temple() in hamasen_landmarks.py spans the steps and
+    # all three gate openings. Convert its local coordinates to runtime X/Z.
+    placement = json.loads((root/'public/models/landmarks/placements.json').read_text())['hamasen-temple']
+    paving = Polygon([(-.8,50.7), (17.5,50.7), (12.5,14.75), (-10,14.75)])
+    return affinity.translate(affinity.rotate(paving, -placement['yaw'], origin=(0,0), use_radians=True),
+                              *placement['centroid'])
+
+
+def house_masks(root, infill, graph, protected, streets, plaza):
+    common = house_reserve(root, infill, graph, protected, streets)
+    return common.union(plaza.buffer(.025)), common.union(temple_walkway(root).buffer(.025))
+
+
+def fill_streets(root, infill, review, models, graph, protected, street_reserves, exclusions, report, corridors, set_back, *, plaza):
+    """Build only the reviewed houses, retaining one stable model ID per surviving parcel."""
+    obstacles, wing_obstacles = house_masks(root, infill, graph, protected, street_reserves, plaza)
+    footprints = [Polygon(b['polygon'], b.get('holes', [])) for b in models]
+    tree = STRtree(footprints)
+    pinned = set(review['pinned'])
+    street_uses = {c['street']: c['use'] for c in corridors.values() if 'street' in c and 'use' in c}
+    houses = []
+    ids = set()
+    for entry in review['houses']:
+        model_id = entry['id']
+        if model_id in ids:
+            raise ValueError(f'{model_id}: duplicate reviewed house')
+        ids.add(model_id)
+        ring = entry['polygon']
+        polygon = Polygon(ring)
+        wing = entry.get('facadeStyle') == 'temple-wing'
+        mask = wing_obstacles if wing else obstacles
+        reserve = house_obstacles(polygon, mask, footprints, tree)
+        piece = reviewed_footprint(model_id, polygon, entry['verdict'], model_id in pinned,
+                                   exclusions, reserve, set_back, report, house=True)
+        if piece is None:
+            continue
+        levels = entry['storeys']
+        basis = entry['storeysBasis']
+        if levels > 4 and (entry['confidence'] != 'verified' or basis not in {'registry','osm','photo'}):
+            raise ValueError(f'{model_id}: unsupported floor count {levels}')
+        street = entry['street']
+        commercial = entry.get('commercial')
+        if commercial is None:
+            commercial = street_uses[street] in {'mixed','commercial'} if street in street_uses else street in SHOP_STREETS
+        house = {'id': model_id, 'name': None, 'district': 'hamasen', 'polygon': house_ring(piece, ring, long_front=wing),
+                 'synthetic': True, 'street': street, 'storeys': levels, 'storeysBasis': basis,
+                 'heightM': entry.get('heightM') if entry.get('heightM') is not None else round(3.12*levels+.18, 2),
+                 'facade': 'shophouse', 'roofShape': entry.get('roofShape') or 'flat',
+                 'frontage': {'edge': 0, 'commercial': commercial}}
+        if entry.get('tone'):
+            house['tone'] = entry['tone']
+        if entry.get('facadeStyle'):
+            house['facadeStyle'] = entry['facadeStyle']
+        if entry['confidence'] != 'verified' or basis not in {'registry','osm','photo'}:
+            house['schematic'] = True
+        if piece.interiors:
+            house['holes'] = [[[round(x,3),round(z,3)] for x,z in r.coords[:-1]] for r in piece.interiors]
+        houses.append(house)
+    shared_house_walls(houses)
+    return houses

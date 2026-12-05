@@ -16,9 +16,11 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { CampusLod } from '../walk-lod';
 import { decorateCampus, addCampusProps, animateCampus } from '../walk-art';
 import { hamasenEastPortalDetails, hamasenStationBoard, hamasenStreetDetails, hamasenStreetProps, streetPropsEnabled } from './hamasen-street-details';
+import { cardSightView } from './hamasen-street-props';
 import { campusLifeSigns } from '../world/campus-life-signs';
 import { hamasenStationDetails } from './hamasen-station-detail';
-import { hamasenRailDetails } from './hamasen-rail-detail';
+import { backdropGround, hamasenRailDetails } from './hamasen-rail-detail';
+import { hamasenFarLandmarks } from '../world/hamasen-far-landmarks';
 import { CampusSky, PRESET_LABEL, type SkyPreset } from '../walk-sky';
 import { NIGHT_MATERIALS, NIGHT_FADE } from '../walk-materials';
 import { CampusUi, type CampusInfo } from '../walk-campus-ui';
@@ -375,6 +377,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       hamasenStreetDetails(structure.context,terrain),
       hamasenStationDetails(structure.context.background,terrain),
       hamasenRailDetails(structure.context,terrain),
+      hamasenFarLandmarks(terrain,backdropGround(terrain)),
     );
     lod = new CampusLod(world, structure);
     scene.add(world.display);
@@ -2033,7 +2036,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
    * The desktop card covers the left of the view and the phone sheet the lower half, so the subject is
    * set right of centre or a little higher. Free, locked and first-person cameras keep their own view. */
   function faceCardSubject(id: string, cardOpen: boolean) {
-    const at = campusInfo?.buildings[id]?.poi?.position;
+    const poi = campusInfo?.buildings[id]?.poi, at = poi?.labelPosition ?? poi?.position;
     if (!at) return;
     const p = physics.position, dx = at[0] - p.x, dz = at[1] - p.z, sheet = innerWidth <= 700;
     const yaw = Math.atan2(-dx, -dz) + Math.max(Math.hypot(dx, dz) < 6 ? ARRIVAL_OFFSET : 0, cardOpen && !sheet ? .2 : 0);
@@ -2045,7 +2048,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   let lastCardFace: { id: string; yaw: number; turned: boolean } | undefined;
   /** Card subjects and landings for the street furniture's sightlines; landmarks also keep their street open. */
   function hamasenCardViews(info: CampusInfo | undefined) {
-    return Object.entries(info?.buildings ?? {}).flatMap(([id, b]) => id.startsWith('hamasen-poi-') && b.poi ? [{ x: b.poi.position[0], z: b.poi.position[1], vx: b.poi.approach[0], vz: b.poi.approach[2], street: b.kind === 'landmark' ? b.poi.street : undefined }] : []);
+    return Object.entries(info?.buildings ?? {}).flatMap(([id, b]) => id.startsWith('hamasen-poi-') && b.poi ? [cardSightView(b.poi, b.kind === 'landmark')] : []);
   }
   function faceTarget(target: string | undefined) {
     if (!target) return;

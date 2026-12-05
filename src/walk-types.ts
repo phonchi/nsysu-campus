@@ -20,16 +20,25 @@ export interface ContextBuilding {
  id:string;name:string|null;polygon:Point2[];storeys:number;tone?:string;heightM?:number;stationExit?:number;
  district?:'hamasen';holes?:Point2[][];roofTone?:string;roofShape?:'flat'|'gable'|'hip'|'shed';signText?:string;
  facade?:'shophouse'|'residential'|'commercial'|'civic'|'warehouse'|'temple'|'station'|'platform';
- frontage?:{edge:number;arcadeDepth?:number;cornerEdge?:number;cornerArcadeDepth?:number;extraArcadeEdges?:{edge:number;depth:number}[];arcadeStyle?:'flat'|'arched';commercial?:boolean};
+ facadeStyle?:'colonnade-bank'|'terrazzo-vertical'|'timber-clapboard'|'temple-wing';
+ frontage?:{edge:number;arcadeDepth?:number;cornerEdge?:number;cornerArcadeDepth?:number;extraArcadeEdges?:{edge:number;depth:number}[];arcadeStyle?:'flat'|'arched';arcadeColumn?:'square'|'round';arcadeFinish?:'terrazzo'|'tile';commercial?:boolean};
  synthetic?:true;street?:string;sharedWalls?:Record<string,number>;visualOnly?:true;
+ schematic?:true;storeysBasis?:'registry'|'osm'|'photo'|'shadow'|'neighbour'|'street-profile'|'schematic';
  shopfronts?:ContextShopfront[];
 }
 export interface ContextShopfront {id:string;name:string;category:string;edge:number;along:number;width:number;approach:Point2;}
-export interface ContextRoad {id:string;kind:string;name?:string|null;width:number;tunnel?:boolean;bridge?:boolean;points:Point2[];sidewalk?:string;district?:'hamasen';visualOnly?:true;}
+export interface ContextRoad {
+ id:string;kind:string;name?:string|null;width:number;tunnel?:boolean;bridge?:boolean;points:Point2[];sidewalk?:string;district?:'hamasen';visualOnly?:true;
+ corridorId?:string;sourceRoadId?:string;sourceRange?:[number,number];kerbM?:{left:number;right:number};sidewalkM?:{left:number;right:number};
+ widthProfile?:{normal:Point2;kerbM:{left:number;right:number};sidewalkM:{left:number;right:number}}[];
+ marking?:'none'|'edge'|'centre';parkingLane?:{left:'none'|'scooter'|'car'|'mixed';right:'none'|'scooter'|'car'|'mixed'};
+ use?:'commercial'|'mixed'|'residential';specialMarkings?:string[];
+}
 export interface HamasenContext {
  polygon:Point2[];
- rails?:{id:string;kind:string;points:Point2[]}[];
- ground?:{kind:'paving'|'yard'|'grass'|'parking';polygon:Point2[]}[];
+ rails?:{id:string;kind:string;points:Point2[];trackbed?:'grass'|'paved'|'ballast'}[];
+ ground?:({kind:'paving'|'yard'|'grass'|'plaza'|'vacant';polygon:Point2[]}
+   | {kind:'parking';polygon:Point2[];stalls?:boolean;rowAxis?:Point2;canopy?:'solar'})[];
  ferryVisualGround?:Point2[];
  ferryHarbor?:Point2[];
  ferryLand?:Point2[];

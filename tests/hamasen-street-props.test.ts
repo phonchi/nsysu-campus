@@ -58,6 +58,22 @@ describe('哈瑪星 street furniture plan', () => {
     }
   });
 
+/** Signed distance from a road's mapped centreline (right of its direction is positive), on the nearest segment. */
+const lateral = (x: number, z: number, pts: readonly Point2[]) => {
+  let best = Infinity, offset = 0, within = false;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], dx = b[0] - a[0], dz = b[1] - a[1], l = dx * dx + dz * dz;
+    if (!l) continue;
+    const raw = ((x - a[0]) * dx + (z - a[1]) * dz) / l, t = Math.max(0, Math.min(1, raw)), d = Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t);
+    if (d < best) { best = d; offset = Math.sign((z - a[1]) * dx - (x - a[0]) * dz) * d; within = raw >= 0 && raw <= 1; }
+  }
+  return { offset, within };
+};
+/** Surveyed cross-section fields of spec v15 §8.3, read as plain data (the numbers below are the spec's, not the code's). */
+type Surveyed = { marking?: 'none' | 'edge' | 'centre'; kerbM?: { left: number; right: number }; parkingLane?: Record<'left' | 'right', 'none' | 'scooter' | 'car' | 'mixed'>; specialMarkings?: string[] };
+const sideOf = (offset: number) => offset < 0 ? 'left' as const : 'right' as const;
+const kerbOf = (r: Surveyed & { width: number }, side: 'left' | 'right') => r.kerbM?.[side] ?? r.width / 2;
+
   it('stays off lane centres, footways, shop doors, residents and bus stops', () => {
     const carriage = structure.context.roads.filter(r => r.district === 'hamasen' && !r.tunnel && !r.bridge && ['tertiary', 'residential', 'living_street', 'service'].includes(r.kind));
     const foot = structure.context.roads.filter(r => r.district === 'hamasen' && !r.tunnel && !r.bridge && ['footway', 'steps', 'path', 'cycleway'].includes(r.kind));
@@ -66,7 +82,18 @@ describe('哈瑪星 street furniture plan', () => {
     const stops = (bus.stops ?? []).flatMap(s => [s.sign, s.boardingPoint, ...s.alightingPoints]);
     for (const p of plan.props) {
       const r = PROP_RADIUS[p.kind], where = `${p.kind} ${p.x.toFixed(1)},${p.z.toFixed(1)}`;
-      for (const road of carriage) expect(lineDistance(p.x, p.z, road.points), `${where} on ${road.name ?? road.id}`).toBeGreaterThan(r + .9);
+      for (const road of carriage) {
+        const section: Surveyed = road;
+        if (!section.kerbM) { expect(lineDistance(p.x, p.z, road.points), `${where} on ${road.name ?? road.id}`).toBeGreaterThan(r + .9); continue; }
+        // Surveyed street: the carriageway lies between its two kerbs, so its middle is off the mapped line by
+        // half their difference. Parked vehicles keep off that middle; everything else stands at the kerb
+        // (a pole may stand 0.3 m inside it), never in the traffic lane.
+        const { offset, within } = lateral(p.x, p.z, road.points);
+        if (!within) continue;
+        const middle = (section.kerbM.right - section.kerbM.left) / 2;
+        expect(Math.abs(offset - middle), `${where} on ${road.name ?? road.id}`).toBeGreaterThan(r + .9);
+        if (p.kind !== 'scooter' && p.kind !== 'car') expect(Math.abs(offset), `${where} inside the kerb of ${road.name ?? road.id}`).toBeGreaterThan(kerbOf(road, sideOf(offset)) - .35);
+      }
       for (const road of foot) expect(lineDistance(p.x, p.z, road.points) - road.width / 2, `${where} on footway ${road.id}`).toBeGreaterThan(r + .5);
       for (const shop of shops) expect(Math.hypot(p.x - shop.approach[0], p.z - shop.approach[1]), `${where} at ${shop.name}`).toBeGreaterThan(2);
       for (const at of residents) expect(Math.hypot(p.x - at[0], p.z - at[1]), `${where} at resident`).toBeGreaterThan(2);

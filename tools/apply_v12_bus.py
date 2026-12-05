@@ -29,7 +29,7 @@ from v12_world_common import P2, P3
 from shapely.geometry import LineString, Point
 from shapely.ops import substring
 from apply_hamasen import SNAPSHOT, add_graph, district
-from hamasen_bus_alignment import alignments, provenance
+from hamasen_bus_alignment import alignments, curb_approach, measured_sections, pavement_alignment, provenance
 
 GRAPH = C.DATA / 'walkthrough/outdoor-graph.json'
 OUT = C.DATA / 'bus-routes.json'
@@ -236,13 +236,31 @@ def street_preview(net, alignment, node, *, arriving, reach):
     return path[::-1] if arriving else path
 
 
-def city_leg(departure, arrival, nodes_out, nodes_in, alignment, source, occurrences, net, terrain, *, wrap=False):
+def city_leg(departure, arrival, nodes_out, nodes_in, alignment, source, occurrences, net, terrain, *, wrap=False, berth_shift=None, paved=None, measured_ids=()):
     def positions(nodes, limit, *, arriving):
-        line = LineString([net.xz(n) for n in nodes])
+        line = LineString(alignment if paved else [net.xz(n) for n in nodes])
         if line.length > limit:
             line = substring(line, line.length - limit if arriving else 0, line.length if arriving else limit)
-        return [P3(x, terrain.height_at(x, z), z) for x, z in line.coords]
+        coords = list(line.coords)
+        if paved:
+            # Keep the displayed part detailed even if the recorded OSM edge is long.
+            coords = list(line.segmentize(4).coords)
+        elif berth_shift and arriving != wrap:
+            coords = curb_approach(coords, berth_shift, arriving=arriving)
+        return [P3(x, terrain.height_at(x, z), z) for x, z in coords]
 
+    if paved:
+        terminal_index = 0 if wrap else -1
+        axis = alignment[terminal_index]
+        target = [x+d for x,d in zip(axis,berth_shift)] if berth_shift else axis
+        correction = [target[i]-paved[terminal_index][i] for i in (0,1)]
+        alignment = curb_approach(paved, correction, arriving=not wrap)
+        source = {**source, 'measuredRoadIds':measured_ids}
+    elif berth_shift:
+        alignment = curb_approach(alignment, berth_shift, arriving=not wrap)
+    if paved or berth_shift:
+        source = {**source, 'centrelineLengthM':source['lengthM'],
+                  'berthOffsetXZ':list(berth_shift or (0,0)), 'lengthM':round(C.path_length(alignment),1)}
     length = C.path_length(alignment)
     return {
         'fromOccurrenceId': occurrences[0], 'toOccurrenceId': occurrences[1],
@@ -593,6 +611,8 @@ def main():
     stop_data: dict[str, dict] = {}
     routes_out = []
     landmarks = landmark_polygons()
+    context = json.loads(STRUCTURE.read_text(encoding='utf-8'))['context']
+    sections = measured_sections(context['roads']) if context.get('hamasen',{}).get('measuredWidths') else {}
     stop_names = [GROUPS[g][0] for g in GROUPS]
     digest = terrain.height_digest() if terrain else None
     surface_version = f'terrain-triangle+GROUND_Y:{str(graph.get("source", {}).get("terrainSha256", "unknown"))[:16]}'
@@ -601,8 +621,11 @@ def main():
         legs_n, stops = route_legs[rid], [*spec['stops'], terminal]
         terminal_anchor = graph['anchors'][terminal]
         terminal_node = terminal_anchor['roadNode']
-        align_out, align_in = alignments(terminal)
-        alignment_source = provenance(terminal)
+        berth_xz = terminal_anchor.get('berthXZ')
+        axis = net.xz(terminal_node) if berth_xz is not None else None
+        berth_shift = tuple(berth_xz[i]-axis[i] for i in (0,1)) if axis is not None else None
+        align_out, align_in = alignments(terminal, axis)
+        alignment_source = provenance(terminal, axis)
         directions = alignment_source.pop('directions')
         arrival_limit = 33 if terminal == 'hamasen-orange-stop' else 35
         gate_departure = street_preview(net, align_out, GATE_NODE, arriving=False, reach=35)
@@ -668,8 +691,14 @@ def main():
         source_note = ('橘1延往校側站牌，採 OSM 候車節點。' if terminal == 'hamasen-orange-stop'
                        else '校園公車候車點位置示意，鄰近哈瑪星站 2 號出口。')
         curb = P3(cx, terrain.height_at(cx, cz), cz)
-        record = stop_record(terminal, terminal_node, f'node:{terminal_anchor["node"]}', net.world(terminal_node), heading,
-                             {'designNote': source_note, 'sign': curb, 'boardingPoint': list(curb)})
+        berth = net.world(terminal_node)
+        stop_fields = {'designNote': source_note, 'sign': curb, 'boardingPoint': list(curb)}
+        if berth_xz is not None:
+            bx, bz = berth_xz
+            berth = P3(bx, terrain.height_at(bx,bz), bz)
+            stop_fields['alightingPoints'] = [P3(x,terrain.height_at(x,z),z) for x,z in terminal_anchor['alightingXZ']]
+            stop_fields['designNote'] += ' 依航照量測路緣定位，車身向候車側靠站。'
+        record = stop_record(terminal, terminal_node, f'node:{terminal_anchor["node"]}', berth, heading, stop_fields)
         for p in [record['berth']['position'], record['boardingPoint'], *record['alightingPoints']]:
             p[1] = C.num(terrain.height_at(p[0], p[2]), 3)
         for p in [record['sign'], record['boardingPoint'], *record['alightingPoints']]:
@@ -677,10 +706,12 @@ def main():
                 C.die(f'{terminal}：站牌或上下車點 {p} 位於建物輪廓內')
         stop_data[terminal] = record
         gate_out, metro, gate_in = (occurrences[i]['occurrenceId'] for i in (-2, -1, 0))
+        paved_out, out_ids = pavement_alignment(terminal, 'gateToTerminal', axis, sections) if sections else (None, [])
+        paved_in, in_ids = pavement_alignment(terminal, 'terminalToGate', axis, sections) if sections else (None, [])
         legs.append(city_leg(35, arrival_limit, gate_departure, terminal_arrival, align_out,
-                             directions['gateToTerminal'], (gate_out, metro), net, terrain))
+                             directions['gateToTerminal'], (gate_out, metro), net, terrain, berth_shift=berth_shift, paved=paved_out, measured_ids=out_ids))
         legs.append(city_leg(35, 35, terminal_departure, gate_arrival, align_in,
-                             directions['terminalToGate'], (metro, gate_in), net, terrain, wrap=True))
+                             directions['terminalToGate'], (metro, gate_in), net, terrain, wrap=True, berth_shift=berth_shift, paved=paved_in, measured_ids=in_ids))
         length = sum(leg['lengthM'] for leg in legs)
         issues = []
         for corner in C.corner_report(full, VEHICLE['minTurnRadiusM']):

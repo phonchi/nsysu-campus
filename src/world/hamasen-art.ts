@@ -2,11 +2,14 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { ContextBuilding, ContextRoad, ContextShopfront, HamasenContext, Point2 } from '../walk-types';
-import { clippedRoadPaths, geometryFootprints, projectRoadGeometry, roadRibbon, surfaceCutters } from './road-surface';
+import { carriagewayMiddle, carriagewayRibbon, clippedRoadPaths, geometryFootprints, projectRoadGeometry, roadRibbon, surfaceCutters } from './road-surface';
 import { inPolygon, type Terrain } from './terrain';
 import { NIGHT_MATERIALS, nightGlow } from '../walk-materials';
 import type { TunnelProfile } from './tunnel-surface';
 import { isHamasenModelFootprint } from './landmarks';
+import { corridorOf, dashes, greenStripWidth, groundFields, hasMarking, kerbOffset, laneBands, lateral, offsetLine, streetMileage, offsetLineBy, paintsGeometry, parkingStalls,
+  roadSections, scooterPose, sectionAt, sideKey, CENTRE_LINE_GAP, CENTRE_LINE_WIDTH, EDGE_LINE_WIDTH, MIN_CENTRE_LINE_TRAVEL, MIN_DASHED_CENTRE_TRAVEL,
+  RAIL_SEAT_TINT, STALL_DEPTH, STALL_WIDTH, TRACKBED_TINT, TRACKBED_WIDTH, trackbedOf } from './hamasen-corridor';
 import { fasciaSign, fitSign, genericSigns, paintSign, paintStreetfront, streetfrontPlanner,
   type SignBoard, type StreetfrontStyle } from './hamasen-storefront';
 
@@ -44,6 +47,8 @@ interface Volume {
   arcadeEdges?:Record<number,number>;
   columns?:{x:number;z:number;yaw:number;size:number;bottom:number;top:number}[];
 }
+/** Read through a local view until `ContextBuilding` declares the field. */
+export type FacadeStyle='colonnade-bank'|'terrazzo-vertical'|'timber-clapboard'|'temple-wing';
 interface Edge { a:Point2; tangent:Point2; normal:Point2; length:number; yaw:number; index:number }
 interface DetailLevels { base:T.BufferGeometry[]; details:T.BufferGeometry[]; light:T.BufferGeometry[]; signs:T.BufferGeometry[]; distant:T.BufferGeometry[] }
 
@@ -72,20 +77,49 @@ const shopThemes:Record<string,ShopTheme> = {
   'yuanfu-yakiniku-rice':{sign:'#b43f37',ink:'#fff0d9',trim:'#b8a995',counter:'#a2a9a0',style:'diner',form:'board',awning:'#9f4039',text:'元福',secondary:'香菇肉羹'},
 };
 const shopTheme=(shop:ContextShopfront)=>shopThemes[shop.id];
-const streetColors = ['#d6d1c7','#c8c3ba','#ddd7cc','#cec5b7','#cfcabf','#d1c8bb','#bdb8af',
-  '#9e5644','#b06854','#8c6854','#a8846d','#ccb486','#c2a49b','#9aa7b0','#a1aca3'];
-const warmGrays=[0,1,2,3,4,5,6], earthTones=[7,8,9,10,11], accents=[12,13,14];
+// Wall finishes seen across the district (clustered from the per-street palettes in
+// artifacts/v15/w1/gemini-corridors.json): washed terrazzo, off-white render, small
+// light-grey square tile, dark brick-red split tile and olive mosaic tile.
+type WallFinish='terrazzo'|'render'|'square-tile'|'split-tile'|'mosaic';
+const streetWalls:readonly {color:string;finish:WallFinish}[]=[
+  {color:'#b8b2a6',finish:'terrazzo'},{color:'#9e9a92',finish:'terrazzo'},{color:'#8d897e',finish:'terrazzo'},
+  {color:'#d0cdc5',finish:'render'},{color:'#c8c1b0',finish:'render'},{color:'#bfb39b',finish:'render'},
+  {color:'#c8c3ba',finish:'square-tile'},{color:'#a8ada7',finish:'square-tile'},
+  {color:'#8c5b4f',finish:'split-tile'},{color:'#9d6b59',finish:'split-tile'},
+  {color:'#8d9884',finish:'mosaic'},
+];
+const streetColors=streetWalls.map(w=>w.color);
+const terrazzoWalls=[0,1,2], renderWalls=[3,4,5], squareTileWalls=[6,7], splitTileWalls=[8,9], mosaicWalls=[10];
+const wallWeathering=3;
 const metalRoofs=['#3a5a4a','#354f6b','#7c3f38','#7d8285'];
+/** One finish for the whole building. */
 function streetColor(seed:number) {
   const rank=seed%100;
-  const group=rank<57?warmGrays:rank<87?earthTones:accents;
+  const group=rank<38?terrazzoWalls:rank<60?renderWalls:rank<80?squareTileWalls:rank<94?splitTileWalls:mosaicWalls;
   return group[Math.floor(seed/100)%group.length];
+}
+const toneAliases:Record<string,number>={terrazzo:0,'washed-stone':0,render:3,'off-white':3,'square-tile':6,'split-tile':8,'brick-tile':8,mosaic:10,olive:10};
+/** A source colour close to a street finish takes that finish. Other colours stay as plain paint. */
+function wallFromTone(tone?:string) {
+  if(!tone)return;
+  if(tone in toneAliases)return toneAliases[tone];
+  if(!/^#[a-f\d]{6}$/i.test(tone))return;
+  // Compare the written sRGB bytes, not the colour-managed linear values.
+  const bytes=(hex:string)=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
+  const c=bytes(tone);
+  let best=-1,gap=30;
+  streetColors.forEach((hex,i)=>{
+    const o=bytes(hex),d=Math.hypot(c[0]-o[0],c[1]-o[1],c[2]-o[2]);
+    if(d<gap){gap=d;best=i;}
+  });
+  return best<0?undefined:best;
 }
 const windowTiles = ['sliding','grille','louver'] as const;
 const streetfronts:StreetfrontStyle[]=['shutter','home','glass','stall','garage','clinic','grocery','vacant'];
-const detailTiles = [...windowTiles,'rail','ac','side-vent',
+const detailTiles = [...windowTiles,'rail','rail-iron','ac','side-vent',
   ...streetfronts.map(style=>`front:${style}`),
-  ...streetColors.flatMap((_,i)=>(i<7||i>=12?['tile','stucco','metal']:['tile','brick','metal']).map(m=>`wall:${i}:${m}`))];
+  ...streetColors.flatMap((_,i)=>Array.from({length:wallWeathering},(_,w)=>`wall:${i}:${w}`)),
+  ...metalRoofs.map((_,i)=>`wall:metal:${i}`)];
 const keyForShop = (shop:ContextShopfront,suffix='board')=>`shop:${shop.id}:${suffix}`;
 const keyForGeneric = (label:string,vertical=false)=>`generic:${vertical?'vertical:':''}${label}`;
 
@@ -295,27 +329,52 @@ function paintFacadeTile(ctx:CanvasRenderingContext2D,key:string) {
     ctx.fillStyle=color;ctx.fillRect(x,y,w,h);
   };
   if(key.startsWith('wall:')){
-    const [,index,style]=key.split(':');
-    const color=streetColors[Number(index)];
-    rect(0,0,384,96,color);
-    ctx.strokeStyle=style==='brick'?'#ebdac582':'#57534b3c';ctx.lineWidth=1;
-    const height=style==='brick'?6:style==='tile'?8:16;
-    if(style==='metal'){
+    const [,index,variant]=key.split(':');
+    if(index==='metal'){
       // Taiwanese corrugated iron waterproof party-wall cladding (鐵皮浪板).
-      const sheet=['#4b6355','#495c6c','#764840','#7d8384'][Number(index)%4];
+      const sheet=['#4b6355','#495c6c','#764840','#7d8384'][Number(variant)%4];
       rect(0,0,384,96,sheet);
       for(let x=0;x<384;x+=6){rect(x,0,2,96,'#f7fbef2c');rect(x+3,0,2,96,'#1f242138');}
       for(const y of [32,64])rect(0,y,384,2,'#262b2848');
-    }else if(style==='stucco'){
-      for(let i=0;i<520;i++)rect(i*97%383,i*37%95,1+(i%2),1,'#4c49423d');
-      for(let i=0;i<240;i++)rect((i*61+13)%383,(i*53+7)%95,1,1,'#f4efe436');
-    }else{
-      for(let y=0;y<96;y+=height){
+      for(let i=0;i<9;i++)rect((i*83+17)%372,0,3+i%3,18+(i*29)%52,'#5a3a2a30');
+      return;
+    }
+    // One tile covers one storey band of a 3.5–4 m bay, so it is drawn about 3.5 times wider than it shows.
+    const {color,finish}=streetWalls[Number(index)];
+    rect(0,0,384,96,color);
+    const grid=(course:number,step:number,bond:boolean,line:string)=>{
+      ctx.strokeStyle=line;ctx.lineWidth=1;
+      for(let y=0;y<96;y+=course){
         ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(384,y);
-        const step=style==='brick'?15:22;
-        for(let x=(Math.floor(y/height)%2)*Math.floor(step/2);x<384;x+=step){ctx.moveTo(x,y);ctx.lineTo(x,y+height);}
+        for(let x=bond?(Math.floor(y/course)%2)*Math.floor(step/2):0;x<384;x+=step){ctx.moveTo(x,y);ctx.lineTo(x,y+course);}
         ctx.stroke();
       }
+    };
+    if(finish==='terrazzo'){
+      for(let i=0;i<620;i++)rect(i*97%383,i*37%95,2+(i%3),1,i%3?'#4c49423a':'#f1ece030');
+      for(const x of [128,256])rect(x,0,1,96,'#4c494226');
+    }else if(finish==='render'){
+      for(let i=0;i<300;i++)rect(i*97%383,i*37%95,1+(i%2),1,'#4c494224');
+      for(let i=0;i<160;i++)rect((i*61+13)%383,(i*53+7)%95,2,1,'#f4efe42e');
+    }else if(finish==='square-tile')grid(6,20,false,'#57534b40');
+    else if(finish==='split-tile')grid(4,24,true,'#e6d6c46e');
+    else grid(5,12,false,'#39402f52');
+    // Floor slab line along the top of every band.
+    rect(0,0,384,3,'#3d3a342e');rect(0,3,384,1,'#f4efe426');
+    const weather=Number(variant);
+    if(weather===1){
+      // Rain streaks below the slab edge and window sills.
+      for(let i=0;i<26;i++){
+        const x=(i*59+23)%376,length=16+(i*37)%58;
+        rect(x,3,3+(i%3)*2,length,'#2f2c2726');
+        rect(x+1,3,1,Math.min(92,length+14),'#2f2c2720');
+      }
+      rect(0,3,384,7,'#2f2c2720');
+    }else if(weather===2){
+      // Patch repairs, mould near the base and faded areas.
+      for(let i=0;i<7;i++)rect((i*131+40)%330,(i*29+12)%58,34+(i*17)%44,10+(i*7)%16,i%2?'#f2ede224':'#3b38322a');
+      for(let i=0;i<40;i++)rect((i*71+5)%380,74+(i*13)%20,5+(i%4)*3,2,'#3c41352c');
+      rect(0,88,384,8,'#3c41351f');
     }
     return;
   }
@@ -348,6 +407,18 @@ function paintFacadeTile(ctx:CanvasRenderingContext2D,key:string) {
     rect(0,3,384,6,'#c6cbc4');
     rect(0,84,384,5,'#9ba69e');
     for(let x=3;x<384;x+=18)rect(x,7,4,79,'#bfc6bc');
+    return;
+  }
+  if(key==='rail-iron'){
+    // Wrought-iron balcony front (鐵花欄杆): thin bars with a repeated diamond and ring motif.
+    const iron='#39413f';
+    rect(0,2,384,5,iron);rect(0,86,384,6,iron);rect(0,44,384,3,iron);
+    for(let x=4;x<384;x+=14)rect(x,6,3,82,iron);
+    ctx.strokeStyle=iron;ctx.lineWidth=3;
+    for(let x=32;x<384;x+=64){
+      ctx.beginPath();ctx.moveTo(x,10);ctx.lineTo(x+22,45);ctx.lineTo(x,82);ctx.lineTo(x-22,45);ctx.lineTo(x,10);ctx.stroke();
+      ctx.beginPath();ctx.ellipse(x,45,9,14,0,0,Math.PI*2);ctx.stroke();
+    }
     return;
   }
   if(key==='ac'){
@@ -460,6 +531,9 @@ export function hamasenExteriors(exteriors:readonly HamasenExterior[], terrain?:
   };
   const transform=new T.Matrix4(), position=new T.Vector3(), quaternion=new T.Quaternion(), size=new T.Vector3(), axis=new T.Vector3(0,1,0);
   const tankShape=new T.CylinderGeometry(.5,.5,1,6);
+  // Round arcade pier shaft (no caps, the plinth and capital cover both ends) and its capital ring.
+  const shaftShape=new T.CylinderGeometry(.5,.5,1,8,1,true);
+  const ringShape=new T.CylinderGeometry(.5,.5,1,8);
   const planStreetfront=streetfrontPlanner();
   const addCuboid=(out:T.BufferGeometry[], x:number,y:number,z:number,w:number,h:number,d:number,yaw:number,tint:string|T.Color,shape:T.BufferGeometry=box)=>{
     if(w<=.01||h<=.01||d<=.01)return;
@@ -526,10 +600,17 @@ export function hamasenExteriors(exteriors:readonly HamasenExterior[], terrain?:
     const photoRow=use==='shophouse'&&centre.x>=366&&centre.x<=465
       &&Math.abs(centre.y-(242+(centre.x-319)*.606))<25;
     const portalEdges=portalWalls[building.id];
+    // Buildings with a photographed street front of their own (set in facades.json, see FacadeStyle).
+    const facadeStyle=(building as {facadeStyle?:FacadeStyle}).facadeStyle;
     const rowhouse=(use==='shophouse'||use==='residential'||use==='commercial')
-      &&!(isMarket||isCornerTiles||isCornerGlazing||isRowBalconies||isYongguang);
+      &&!(isMarket||isCornerTiles||isCornerGlazing||isRowBalconies||isYongguang||facadeStyle);
     const detailgable=rowhouse||use==='warehouse'||use==='civic';
-    if(rowhouse&&!specialWall&&!building.tone?.startsWith('#'))wall.set(streetColors[streetColor(seed)]);
+    // Data tone first; a generator default ('tile', 'porcelain') means no observation, so hash one street finish
+    // for the whole building. A colour outside the street palette is plain paint without a tile pattern.
+    const wallIndex=rowhouse&&!specialWall?wallFromTone(building.tone)??(building.tone?.startsWith('#')?undefined:streetColor(seed)):undefined;
+    if(wallIndex!==undefined)wall.set(streetColors[wallIndex]);
+    const roundPiers=building.frontage?.arcadeColumn==='round';
+    const tiledPiers=building.frontage?.arcadeFinish==='tile';
     const addBeam=(out:T.BufferGeometry[],a:T.Vector3,b:T.Vector3,width:number,depth:number,tint:T.Color)=>{
       const beam=beamGeometry(a,b,width,depth,tint);
       if(beam)out.push(beam);
@@ -588,7 +669,9 @@ export function hamasenExteriors(exteriors:readonly HamasenExterior[], terrain?:
       geometry.setIndex(indices);
       const visible=geometry.toNonIndexed();geometry.dispose();return visible;
     };
-    const pierColor=archedArcade?new T.Color('#a45b46'):wall.clone().lerp(new T.Color('#dbd6ca'),.62);
+    // Red brick piers belong to observed arched arcades only. Flat-beam arcades are washed terrazzo or tile clad.
+    const pierColor=archedArcade?new T.Color('#a45b46'):tiledPiers?wall.clone().lerp(new T.Color('#d6d2c8'),.38)
+      :new T.Color('#aaa398').lerp(wall,.22);
     group.updateWorldMatrix(true,true);
     group.traverse(o=>{
       if(!(o instanceof T.Mesh))return;
@@ -597,13 +680,25 @@ export function hamasenExteriors(exteriors:readonly HamasenExterior[], terrain?:
         output.base.push(batchGeometry(o.geometry,o.matrixWorld,paint(material)));
       }else{
         const isCol=!!o.userData.hamasenColumn;
-        output.base.push(filterShell(batchGeometry(o.geometry,o.matrixWorld,isCol?pierColor:wall,roof),isCol));
+        // The collision pier stays square; a round pier of the same width is drawn in its place.
+        const source=isCol&&roundPiers&&!archedArcade?shaftShape:o.geometry;
+        output.base.push(filterShell(batchGeometry(source,o.matrixWorld,isCol?pierColor:wall,roof),isCol));
       }
     });
     for(const col of volume?.columns??[]){
-      // Washed-stone plinth (柱礎) and pier necking collar on every arcade column.
+      // Washed-stone plinth (柱礎) on every arcade column.
       addCuboid(output.base,col.x,col.bottom+.24,col.z,col.size+.075,.48,col.size+.075,col.yaw,'#6e6b64');
-      addCuboid(output.details,col.x,col.top-.36,col.z,col.size+.05,.11,col.size+.05,col.yaw,'#c9c4b8');
+      const round=roundPiers&&!archedArcade;
+      const capital=round?ringShape:box,moulding=pierColor.clone().lerp(new T.Color('#d8d3c7'),.55);
+      if(tiledPiers||archedArcade){
+        // Tile-clad and brick piers end in one thin necking collar.
+        addCuboid(output.details,col.x,col.top-.36,col.z,col.size+.05,.11,col.size+.05,col.yaw,'#c9c4b8',capital);
+      }else{
+        // Washed-terrazzo capital moulding (洗石子柱頭線腳): two stepped courses under the beam.
+        // A round pier carries a single ring to stay within the triangle budget.
+        if(!round)addCuboid(output.details,col.x,col.top-.40,col.z,col.size+.07,.08,col.size+.07,col.yaw,moulding,capital);
+        addCuboid(output.details,col.x,col.top-(round?.37:.335),col.z,col.size+.17,round?.14:.07,col.size+.17,col.yaw,moulding,capital);
+      }
     }
     for(const edge of allEdges){
       const shared=building.sharedWalls?.[edge.index];
@@ -612,6 +707,142 @@ export function hamasenExteriors(exteriors:readonly HamasenExterior[], terrain?:
       if(height>.06)panel(output.base,edge,edge.length/2,covered+height/2,edge.length,height,.015,-.007,wall);
     }
     if(building.stationExit)continue;
+    if(facadeStyle){
+      // Photographed street buildings (spec v15 W4): the shell above stays as generated; cornices, pilasters,
+      // boards and roofs go into the base level so the building keeps its outline from afar, glazing into details.
+      const floors=Math.max(1,Math.round(building.storeys)),storey=(topY-bottom)/floors;
+      const exposed=allEdges.filter(e=>building.sharedWalls?.[e.index]===undefined&&e.length>1.2);
+      const fronts=new Set<number>([building.frontage?.edge,building.frontage?.cornerEdge,...(building.frontage?.extraArcadeEdges??[]).map(e=>e.edge)]
+        .filter((n):n is number=>n!==undefined));
+      const facesStreet=(e:Edge)=>fronts.size?fronts.has(e.index):e===street;
+      const glass=new T.Color('#2c3336');
+      const plaque=(edge:Edge,y:number,width:number,proud=.2)=>{
+        const [x,z]=around(edge,edge.length/2,proud);
+        const g=signPanel(signName(building),width,Math.min(.58,width*.19),x,y,z,Math.atan2(edge.normal[0],edge.normal[1]));
+        if(g)output.signs.push(g);
+      };
+      if(facadeStyle==='colonnade-bank'){
+        // Former Sanhe Bank: brick-tile block on a granite plinth, a heavy pale cornice under a dark parapet, and
+        // on the street faces an upper loggia of white round columns between the corner piers.
+        const stone=new T.Color('#e6e2d8'),granite=new T.Color('#9a9b98'),attic=new T.Color('#6d6e6b'),shadow=new T.Color('#463c36');
+        for(const edge of exposed){
+          const L=edge.length,pier=Math.min(1.7,L*.16),clear=L-2*pier,upper=bottom+storey;
+          const bays=Math.max(1,Math.round(clear/2.5)),bay=clear/bays,arcade=(arcadeEdges[edge.index]??0)>0;
+          // An arcade is open to the pavement: no plinth across it.
+          if(!arcade)panel(output.base,edge,L/2,bottom+.45,L+.12,.9,.18,0,granite);
+          panel(output.base,edge,L/2,topY-.42,L+.36,.84,.34,.04,stone);
+          panel(output.base,edge,L/2,topY+.42,L,.84,.14,-.05,attic);
+          for(const end of [.7,L-.7])panel(output.base,edge,end,topY+.62,1.4,1.24,.22,-.02,attic);
+          if(facesStreet(edge)){
+            // Fluted pale spandrel under the loggia, the dark recess behind it, and the columns on their pedestals.
+            panel(output.base,edge,L/2,upper+.42,clear,.84,.05,.03,stone);
+            panel(output.base,edge,L/2,(upper+.84+topY-.84)/2,clear,topY-upper-1.68,.02,.012,shadow);
+            for(let n=1;n<bays;n++){
+              const [x,z]=around(edge,pier+n*bay,.04),foot=upper+.84,height=topY-.84-foot;
+              addCuboid(output.base,x,foot+.3,z,.5,.6,.5,edge.yaw,stone);
+              addCuboid(output.base,x,foot+.6+(height-.6)/2,z,.38,height-.6,.38,edge.yaw,stone,shaftShape);
+            }
+          }else for(let n=0;n<bays;n++){
+            panel(output.details,edge,pier+(n+.5)*bay,upper+storey*.5,bay*.42,storey*.46,.03,.02,glass);
+            panel(output.details,edge,pier+(n+.5)*bay,upper+storey*.2,bay*.5,.14,.05,.02,stone);
+          }
+          if(!arcade)for(let n=0;n<bays;n++){
+            const middle=facesStreet(edge)&&edge===street&&n===Math.floor(bays/2);
+            panel(output.details,edge,pier+(n+.5)*bay,bottom+(middle?.2:.95)+(storey-(middle?1.0:1.75))/2,bay*.46,storey-(middle?1.0:1.75),.03,.02,glass);
+            // Door canopy on brackets.
+            if(middle)panel(output.base,edge,pier+(n+.5)*bay,bottom+storey-.62,bay*1.1,.16,.95,.47,stone);
+          }
+        }
+        // Proud of the cornice, which stands 0.21 m off the wall.
+        plaque(street,topY-.42,Math.min(5.5,street.length*.4),.26);
+        continue;
+      }
+      if(facadeStyle==='terrazzo-vertical'){
+        // Trading company building: washed terrazzo, a pier arcade at the street, and above it narrow timber windows
+        // between pilasters that run unbroken through the parapet.
+        const rib=wall.clone().lerp(new T.Color('#e6e0cf'),.35),frame=new T.Color('#6a4733'),opening=new T.Color('#38393a');
+        const parapet=.85;
+        for(const edge of exposed){
+          const L=edge.length,bays=Math.max(2,Math.round(L/1.95)),bay=L/bays,arcade=(arcadeEdges[edge.index]??0)>0;
+          panel(output.base,edge,L/2,topY+parapet/2,L,parapet,.14,-.04,wall);
+          panel(output.base,edge,L/2,bottom+storey,L+.1,.36,.2,.03,rib);
+          for(let n=0;n<=bays;n++)panel(output.base,edge,T.MathUtils.clamp(n*bay,.2,L-.2),(bottom+storey+topY+parapet+.14)/2,.4,topY+parapet+.14-bottom-storey,.24,.05,rib);
+          for(let n=0;n<bays;n++)for(let level=1;level<floors;level++){
+            const y=bottom+level*storey+storey*.52;
+            panel(output.details,edge,(n+.5)*bay,y,Math.min(1.0,bay*.56),storey*.6,.03,.015,frame);
+            panel(output.details,edge,(n+.5)*bay,y,Math.min(.8,bay*.44),storey*.5,.02,.05,glass);
+          }
+          if(!arcade&&facesStreet(edge)){
+            // Without an arcade in the shell, the street floor reads as dark openings between square piers.
+            const spans=Math.max(1,Math.round(L/3.9)),span=L/spans;
+            for(let n=0;n<spans;n++)panel(output.details,edge,(n+.5)*span,bottom+.15+(storey-.75)/2,span-.75,storey-.75,.03,.012,opening);
+          }
+        }
+        plaque(street,bottom+storey*2+.1,Math.min(6,street.length*.45));
+        continue;
+      }
+      if(facadeStyle==='temple-wing'){
+        // Side wings of the Daitian Temple forecourt: orange-red walls with a round-arched gallery on every
+        // floor, white pierced balustrades upstairs and a green barrel-tile eave. Arch openings, bands and the
+        // eave go into the base level; the white arch surrounds and the balustrade piercing are detail.
+        const white=new T.Color('#efe9dc'),dark=new T.Color('#3a2b26'),jade=new T.Color('#4f7a62'),soffit=new T.Color('#3d5c4b'),pierce=new T.Color('#b9b2a2');
+        const archFace=(out:T.BufferGeometry[],edge:Edge,along:number,low:number,w:number,h:number,raise:number,tone:T.Color)=>{
+          const shape=new T.Shape(),radius=w/2,spring=Math.max(.1,h-radius);
+          shape.moveTo(-w/2,0);shape.lineTo(w/2,0);shape.lineTo(w/2,spring);
+          for(let n=1;n<=6;n++){const t=n*Math.PI/6;shape.lineTo(radius*Math.cos(t),spring+radius*Math.sin(t));}
+          shape.closePath();
+          const point=at(edge,along,raise,low);
+          const geometry=new T.ShapeGeometry(shape).rotateY(Math.atan2(edge.normal[0],edge.normal[1])).translate(point.x,point.y,point.z);
+          out.push(batchGeometry(geometry,new T.Matrix4(),tone));geometry.dispose();
+        };
+        for(const edge of exposed){
+          const L=edge.length,pier=Math.min(.9,L*.1),clear=L-2*pier;
+          const bays=Math.max(1,Math.round(clear/3.0)),bay=clear/bays,arcade=(arcadeEdges[edge.index]??0)>0;
+          for(let level=0;level<floors;level++){
+            const floorY=bottom+level*storey,rail=level>0?.95:0;
+            // An arcade cut into the shell is already open at street level.
+            if(!(level===0&&arcade))for(let n=0;n<bays;n++){
+              const along=pier+(n+.5)*bay,w=Math.min(bay-.7,storey*.82);
+              archFace(output.details,edge,along,floorY+.12+rail,w+.24,storey-.5-rail,.022,white);
+              archFace(output.base,edge,along,floorY+.12+rail,w,storey-.62-rail,.034,dark);
+            }
+            if(level>0){
+              panel(output.base,edge,L/2,floorY+.02,L+.16,.3,.24,.03,white);
+              panel(output.base,edge,L/2,floorY+.17+rail/2,clear,rail,.12,.02,white);
+              for(let n=0;n<bays;n++)panel(output.details,edge,pier+(n+.5)*bay,floorY+.17+rail/2,bay-.55,rail-.3,.02,.09,pierce);
+            }
+          }
+          // Pent eave of green barrel tiles over a white frieze, then a low parapet behind it.
+          panel(output.base,edge,L/2,topY-.14,L+.16,.28,.2,.02,white);
+          const p=(along:number,out:number,y:number)=>at(edge,along,out,y);
+          const eave=geometryFromTriangles([[p(-.5,1.05,topY+.02),p(L+.5,1.05,topY+.02),p(L+.2,-.05,topY+.62)],
+            [p(-.5,1.05,topY+.02),p(L+.2,-.05,topY+.62),p(-.2,-.05,topY+.62)]]);
+          output.base.push(batchGeometry(eave,new T.Matrix4(),jade));eave.dispose();
+          // The slab under the tiles closes the eave from below.
+          panel(output.base,edge,L/2,topY-.03,L+1.0,.1,1.08,.51,soffit);
+          panel(output.base,edge,L/2,topY+.68,L+.3,.14,.2,-.1,jade);
+        }
+        continue;
+      }
+      // 'timber-clapboard': an old corner house with a concrete street floor, a dark weatherboarded upper floor
+      // and a low tiled roof with wide eaves.
+      const boards=new T.Color('#5b4637'),lap=new T.Color('#43332a'),beam=new T.Color('#b4b1a7'),eaves=new T.Color('#70777a');
+      const upper=bottom+Math.min(storey,3.3);
+      for(const edge of exposed){
+        const L=edge.length,height=topY-upper-.3;
+        panel(output.base,edge,L/2,upper+.05,L+.14,.5,.2,.02,beam);
+        if(height>.6){
+          panel(output.base,edge,L/2,upper+.3+height/2,L,height,.04,.01,boards);
+          for(let y=upper+.55;y<topY-.15;y+=.42)panel(output.details,edge,L/2,y,L,.035,.02,.05,lap);
+          panel(output.details,edge,L/2,upper+.3+height*.58,L*.78,Math.min(.95,height*.42),.03,.07,glass);
+          for(let n=1;n<Math.round(L*.78/1.1);n++)panel(output.details,edge,L*.11+n*L*.78/Math.round(L*.78/1.1),upper+.3+height*.58,.06,Math.min(.95,height*.42),.02,.10,boards);
+        }
+        panel(output.base,edge,L/2,topY+.03,L+1.4,.1,.9,.3,eaves);
+      }
+      const cap=pitchedRoof({...building,roofShape:renderPitch?building.roofShape:'hip'},street,topY);
+      if(cap){output.base.push(batchGeometry(cap,new T.Matrix4(),eaves));cap.dispose();}
+      continue;
+    }
     if(renderPlatform){
       // Structure and collision retain the same apron and posts; the visible cover has an arched roof.
       const axisEdge=allEdges.reduce((a,b)=>a.length>b.length?a:b);
@@ -695,8 +926,13 @@ export function hamasenExteriors(exteriors:readonly HamasenExterior[], terrain?:
       const streetY=localFloor(edge.length/2,0);
       const ceiling=Math.min(topY-.08,depth?arcadeCeiling:streetY+3.12);
       const floorStart=Math.max(ceiling,bottom+groundFloor*.89);
-      const bayCount=Math.max(1,Math.round(edge.length/(front?5:7)));
+      // Street fronts keep their 4–6 m lots; side and rear walls divide into 3.5–4 m structural bays.
+      const bayCount=Math.max(1,Math.round(edge.length/(front?5:3.75)));
       const bay=edge.length/bayCount;
+      const rear=!front&&edge.normal[0]*street.normal[0]+edge.normal[1]*street.normal[1]<-.6;
+      // Sheet metal only clads a rear wall or the head of a gable wall.
+      const sheet=`wall:metal:${seed%metalRoofs.length}`;
+      const metalRear=rear&&(seed>>>4)%20<7,metalHead=!front&&!rear&&(seed>>>9)%10<3;
       if (depth>0&&terrain&&(detailgable||named.length)){
         // Structural arcade spandrel beam (騎樓橫樑), drip molding, ceiling lights and terracotta tile paving.
         const spandrelTint=archedArcade?new T.Color('#9a5642'):wall.clone().lerp(new T.Color('#9c968b'),.48);
@@ -719,10 +955,31 @@ export function hamasenExteriors(exteriors:readonly HamasenExterior[], terrain?:
           if(bIdx>0)addBeam(output.details,at(edge,bIdx*bay,-.22,ceiling-.09),at(edge,bIdx*bay,-depth+.08,ceiling-.09),.16,.18,new T.Color('#646059'));
           panel(output.details,edge,mid,ceiling-.035,Math.min(1.05,bay*.34),.055,.18,-depth*.52,'#707472');
           panel(output.light,edge,mid,ceiling-.068,Math.min(.92,bay*.30),.032,.11,-depth*.52,'#f0d199');
-          if(archedArcade&&bay>2.8&&!shops.some(s=>s.id==='maruhama-soft-serve')){
-            for(const sgn of [-1,1]){
-              panel(output.details,edge,mid+sgn*(bay*.5-.28),ceiling-.44,.52,.22,.34,-.20,'#924f3c');
-              panel(output.details,edge,mid+sgn*(bay*.5-.16),ceiling-.58,.28,.16,.32,-.20,'#cec6b6');
+        }
+        if(archedArcade&&!shops.some(s=>s.id==='maruhama-soft-serve')){
+          // A real segmental arch under the beam, sprung between the piers on this edge.
+          const piers=(volume?.columns??[]).map(c=>[(c.x-edge.a[0])*edge.tangent[0]+(c.z-edge.a[1])*edge.tangent[1],
+            (c.x-edge.a[0])*edge.normal[0]+(c.z-edge.a[1])*edge.normal[1],c.size] as const)
+            .filter(([along,outside])=>along>-.3&&along<edge.length+.3&&Math.abs(outside+.25)<.2).sort((p,q)=>p[0]-q[0]);
+          const brick=new T.Color('#924f3c'),soffit=new T.Color('#7a4233'),crownY=ceiling-.32;
+          for(let n=1;n<piers.length;n++){
+            const u0=piers[n-1][0]+piers[n-1][2]/2,u1=piers[n][0]-piers[n][2]/2,span=u1-u0;
+            if(span<1.6)continue;
+            const rise=Math.min(.62,span*.17),steps=8,front=-.02,back=-.38;
+            const under=(t:number)=>crownY-.05-rise*(1-Math.sqrt(Math.max(0,1-(2*t-1)**2)));
+            const faces:T.Vector3[][]=[],lining:T.Vector3[][]=[];
+            for(let k=0;k<steps;k++){
+              const t0=k/steps,t1=(k+1)/steps,a0=u0+span*t0,a1=u0+span*t1,y0=under(t0),y1=under(t1);
+              for(const offset of [front,back]){
+                const p=at(edge,a0,offset,crownY),q=at(edge,a1,offset,crownY),r=at(edge,a1,offset,y1),w=at(edge,a0,offset,y0);
+                faces.push([p,q,r],[p,r,w]);
+              }
+              const f0=at(edge,a0,front,y0),f1=at(edge,a1,front,y1),b0=at(edge,a0,back,y0),b1=at(edge,a1,back,y1);
+              lining.push([f0,f1,b1],[f0,b1,b0]);
+            }
+            for(const [triangles,tint] of [[faces,brick],[lining,soffit]] as const){
+              const geometry=geometryFromTriangles(triangles);
+              output.details.push(batchGeometry(geometry,new T.Matrix4(),tint));geometry.dispose();
             }
           }
         }
@@ -734,25 +991,26 @@ export function hamasenExteriors(exteriors:readonly HamasenExterior[], terrain?:
       if(detailgable&&edge.length>1.15){
         for(let j=0;j<bayCount;j++){
           const along=(j+.5)*bay,variation=(seed+j*17+edge.index*3)%77;
-          const color=streetColor(houseSeed(`${building.id}:${j}`));
-          const material=front?(color>=7&&color<12?variation%3?'brick':'tile':variation%3?'tile':'stucco'):
-            variation%5<2?'metal':color>=7&&color<12?'brick':'stucco';
+          const weather=houseSeed(`${building.id}:${edge.index}:${j}:w`)%20;
           const base=Math.max(bottom+hidden,depth?ceiling:localFloor(along,0)+.03);
           const parapet=rowhouse&&front&&!renderPitch?.21+(variation%7)*.105:0;
           const top=topY+parapet;
           const w=bay-.036;
           if(hidden&&top-base<.11)continue;
           const upper=top-base;
-          const tile=`wall:${color}:${material}`;
-          if(upper>.15&&!specialWall){
-            const bands=front?Math.max(1,Math.min(3,Math.round(upper/3.6))):1;
+          if(upper>.15&&wallIndex!==undefined){
+            // One band per storey on every wall, so a tile is never stretched over the whole height.
+            const bands=Math.max(1,Math.min(front?3:6,Math.round(upper/(front?3.6:3.2))));
             const bandH=upper/bands;
             for(let bBand=0;bBand<bands;bBand++){
+              // Streaks collect under the roof edge, patches and mould near the ground.
+              const stained=bBand===bands-1?weather<9?1:0:bBand===0&&!front?weather%5<2?2:0:weather%7===0?2:weather%6===1?1:0;
+              const tile=metalRear&&bBand>0||metalHead&&bands>1&&bBand===bands-1?sheet:`wall:${wallIndex}:${stained}`;
               graphic(tile,edge,along,base+(bBand+.5)*bandH,w,bandH,.026,undefined,output.distant);
             }
           }
           if(parapet>0){
-            panel(output.base,edge,along,topY+parapet/2,w,parapet,.095,-.025,specialWall??streetColors[color]);
+            panel(output.base,edge,along,topY+parapet/2,w,parapet,.095,-.025,wall);
           }
           const shopOverlap=shops.some(s=>Math.abs(along-s.along)<(w+s.width)/2);
           if(!hidden&&front&&(!shopOverlap||shops.some(s=>s.id==='my-warm-day')&&shops.every(s=>Math.abs(along-s.along)>s.width*.58))){
@@ -796,8 +1054,8 @@ export function hamasenExteriors(exteriors:readonly HamasenExterior[], terrain?:
             const sill=floorStart+k*step+.42+(variation%3)*.10;
             if(sill<base+.16)continue;
             if(!front){
-              panel(output.base,edge,along,sill-.17,w+.032,.06,.045,.012,'#9c968b');
-              if(j===0&&k===levels-1&&variation%4===0&&w>2.2){
+              if(j===0)panel(output.base,edge,edge.length/2,sill-.17,edge.length,.06,.045,.012,'#9c968b');
+              if((variation+k*5)%9===0&&w>2.2&&!(metalRear&&k>0)){
                 graphic('side-vent',edge,along,sill+.28,.64,.48,.032,undefined,output.distant);
               }
               continue;
@@ -806,17 +1064,29 @@ export function hamasenExteriors(exteriors:readonly HamasenExterior[], terrain?:
             const height=Math.min(1.48,step*.54);
             const windowX=along+(variation%3-1)*w*.10;
             graphic(windowTiles[(variation+k)%3],edge,windowX,sill+height/2,width,height,.033,undefined,output.distant);
-            if(k===0&&variation%3!==0&&bay>3.5){
+            if((k===0&&variation%3!==0||k===1&&variation%4===1)&&bay>3.5){
               const balcony=Math.min(w*.88,width+.55),projection=.44+(variation%3)*.09;
               panel(output.details,edge,windowX,sill-.09,balcony,.14,projection,projection*.48,'#b5b0a4');
-              graphic('rail',edge,windowX,sill+.26,balcony,.62,projection-.005);
-            }else if((variation+k)%5<2&&bay>3.1){
+              // Older fronts keep wrought-iron balcony fronts; the rest have plain aluminium rails.
+              graphic(variation%5<3?'rail-iron':'rail',edge,windowX,sill+.26,balcony,.62,projection-.005);
+            }else if((variation+k)%5<3&&bay>3.1){
               // Lightweight 3D projecting Taiwanese security window cage (遮雨鐵皮蓋 + 外推框體).
               const cageD=.21,cageW=width+.12,cageH=height+.06;
               panel(output.details,edge,windowX,sill+height+.07,cageW+.10,.055,cageD+.08,(cageD+.08)*.5,'#3f5a4d');
               panel(output.details,edge,windowX,sill-.04,cageW,.05,cageD,cageD*.5,'#556260');
               for(const sgn of [-1,1])panel(output.details,edge,windowX+sgn*cageW*.5,sill+height/2,.038,cageH,cageD,cageD*.5,'#556260');
-            }else panel(output.details,edge,windowX,sill-.07,width+.14,.085,.14,.06,'#c4c0b2');
+            }else{
+              panel(output.details,edge,windowX,sill-.07,width+.14,.085,.14,.06,'#c4c0b2');
+              if((variation+k)%2===0){
+                // Sloped sheet rain canopy over the window head (雨遮): one quad.
+                const half=width/2+.14,reach=.46,head=sill+height+.16;
+                const canopy=geometryFromTriangles([
+                  [at(edge,windowX-half,.02,head),at(edge,windowX+half,.02,head),at(edge,windowX+half,reach,head-.15)],
+                  [at(edge,windowX-half,.02,head),at(edge,windowX+half,reach,head-.15),at(edge,windowX-half,reach,head-.15)]]);
+                output.details.push(batchGeometry(canopy,new T.Matrix4(),new T.Color(['#3f5a4d','#6d7475','#7b4a41','#48607a'][variation%4])));
+                canopy.dispose();
+              }
+            }
             if((variation+k)%4===0&&w>3.2){
               const side=along+w*.35;
               // 3D AC outdoor unit cabinet with fan grille decal on front face.
@@ -924,15 +1194,16 @@ export function hamasenExteriors(exteriors:readonly HamasenExterior[], terrain?:
         const shedSetback=Math.min(2.15,Math.max(1.25,maxInward*.34));
         const [sx,sz]=around(street,street.length*.5,-shedSetback);
         const shedW=Math.min(street.length*.80,4.3),shedD=Math.min(2.5,maxInward*.46);
-        if(seed%5<2&&shedW>2.1&&shedD>1.5&&contained(sx,sz,shedW*.5+.12,shedD*.5+.12)){
+        const roofShed=seed%10<6;
+        if(roofShed&&shedW>2.1&&shedD>1.5&&contained(sx,sz,shedW*.5+.12,shedD*.5+.12)){
           const tint=paint(metalRoofs[Math.floor(seed/5)%metalRoofs.length]),rise=1.82+(seed%4)*.15;
           output.details.push(leanToRoof(sx,topY,sz,shedW,shedD,rise,street.yaw,tint));
         }
         // Cylindrical stainless-steel rooftop water tower (不鏽鋼水塔 + 腳架) visible above skyline.
         const tankAlong=street.length*(seed%2===0?.24:.76);
-        const tankBack=Math.min(maxInward*.68,Math.max(1.4,shedSetback+(seed%5<2?1.55:.2)));
+        const tankBack=Math.min(maxInward*.68,Math.max(1.4,shedSetback+(roofShed?1.55:.2)));
         const [tx,tz]=around(street,tankAlong,-tankBack);
-        if(seed%5>=1&&seed%5<=3&&contained(tx,tz,.62,.62)){
+        if((seed>>>7)%5!==0&&contained(tx,tz,.62,.62)){
           const tankH=1.52+(seed%3)*.14,legH=.36;
           addCuboid(output.details,tx,topY+legH/2,tz,.72,legH,.72,0,'#545b5c');
           addCuboid(output.details,tx,topY+legH+tankH/2,tz,1.06,tankH,1.06,0,'#bcc6c8',tankShape);
@@ -1156,7 +1427,7 @@ export function hamasenExteriors(exteriors:readonly HamasenExterior[], terrain?:
     if(high.children.length){const lod=new T.LOD();lod.addLevel(high,0);lod.addLevel(middle,nearDetail);block.add(lod);}else block.add(middle);
     root.add(block);
   }
-  tankShape.dispose();
+  tankShape.dispose();shaftShape.dispose();ringShape.dispose();
   return root;
 }
 
@@ -1168,13 +1439,16 @@ export function tintHamasenGround(material:T.Material, context:HamasenContext, t
   const paving=(context.ground??[]).filter(surface=>surface.kind==='paving').map(surface=>surface.polygon);
   const urban=[context.polygon,...(context.ferryVisualGround?[context.ferryVisualGround]:[]),...paving];
   const bounds=new T.Box2().setFromPoints(urban.flat().map(toV2));
-  const cell=2,width=Math.ceil((bounds.max.x-bounds.min.x)/cell),height=Math.ceil((bounds.max.y-bounds.min.y)/cell);
+  // 1 m cells: a lawn edge follows its surveyed outline closely enough to sit behind a 0.2 m kerb.
+  const cell=1,width=Math.ceil((bounds.max.x-bounds.min.x)/cell),height=Math.ceil((bounds.max.y-bounds.min.y)/cell);
   if(width<1||height<1)return;
   const mask=new Uint8Array(width*height);
-  const green=(context.ground??[]).filter(r=>r.kind==='grass');
+  const green=(context.ground??[]).filter(r=>r.kind==='grass').map(r=>({polygon:r.polygon,box:new T.Box2().setFromPoints(r.polygon.map(toV2))}));
+  const spot=new T.Vector2();
   for(let j=0;j<height;j++)for(let i=0;i<width;i++){
     const x=bounds.min.x+(i+.5)*cell,z=bounds.min.y+(j+.5)*cell,at:Point2=[x,z];
-    if(!urban.some(p=>inPolygon(at,p))||green.some(r=>inPolygon(at,r.polygon)))continue;
+    spot.set(x,z);
+    if(!urban.some(p=>inPolygon(at,p))||green.some(r=>r.box.containsPoint(spot)&&inPolygon(at,r.polygon)))continue;
     mask[j*width+i]=paving.some(p=>inPolygon(at,p))?255:
       Math.round(255*(1-T.MathUtils.smoothstep(terrain.heightAt(x,z),2.8,12)));
   }
@@ -1304,7 +1578,12 @@ export function hamasenStreetGround(context:HamasenContext, roads:readonly Conte
     geometry.dispose();
   }
   // Daitian Temple forecourt (代天宮廟埕) warm red/amber perimeter lantern posts so the plaza glows at night.
-  const templePoles:[number,number][]=[[462,448],[478,438],[496,434],[508,450],[498,468],[474,470],[458,462]];
+  // Poles stand just inside the surveyed plaza outline (aerial-review Z04, between the two temple wings), so no pole or string runs through a wing.
+  const forecourt=(context.ground??[]).find(g=>g.kind==='plaza'&&inPolygon([488,456],g.polygon))?.polygon;
+  const forecourtCentre=forecourt&&forecourt.reduce((s,[x,z])=>[s[0]+x/forecourt.length,s[1]+z/forecourt.length],[0,0]);
+  const templePoles:[number,number][]=forecourt&&forecourtCentre
+    ?forecourt.map(([x,z])=>{const dx=forecourtCentre[0]-x,dz=forecourtCentre[1]-z,d=Math.hypot(dx,dz)||1;return [x+dx/d*.8,z+dz/d*.8] as [number,number];})
+    :[[462,448],[478,438],[496,434],[508,450],[498,468],[474,470],[458,462]];
   for(let i=0;i<templePoles.length;i++){
     const [px,pz]=templePoles[i],py=terrain.heightAt(px,pz);
     addBox3D(px,py+2.4,pz,.12,4.8,.12,0,'#5a342e',unitCyl);
@@ -1312,7 +1591,7 @@ export function hamasenStreetGround(context:HamasenContext, roads:readonly Conte
     // Warm lantern string between perimeter poles flanking the forecourt.
     if(i<templePoles.length-1){
       const [qx,qz]=templePoles[i+1],dist=Math.hypot(qx-px,qz-pz);
-      if(dist<26){
+      if(dist<26&&(!forecourt||inPolygon([(px+qx)/2,(pz+qz)/2],forecourt))){
         const count=Math.max(3,Math.round(dist/3.6));
         for(let k=1;k<count;k++){
           const t=k/count,lx=T.MathUtils.lerp(px,qx,t),lz=T.MathUtils.lerp(pz,qz,t);
@@ -1327,36 +1606,87 @@ export function hamasenStreetGround(context:HamasenContext, roads:readonly Conte
     if(surface.getAttribute('position').count)built.push(batchGeometry(surface,new T.Matrix4(),new T.Color(tint)));
     ribbon.dispose();surface.dispose();
   };
-  const offset=(line:Point2[],metres:number)=>line.map((p,i):Point2=>{
-    const a=line[Math.max(0,i-1)],b=line[Math.min(line.length-1,i+1)],dx=b[0]-a[0],dz=b[1]-a[1],length=Math.hypot(dx,dz)||1;
-    return [p[0]-dz/length*metres,p[1]+dx/length*metres];
-  });
+  const offset=offsetLine;
   const project=(line:Point2[],width:number,raise:number,tint:string,cutters?:ReturnType<typeof surfaceCutters>)=>{
     add(roadRibbon(line,width),raise,tint,cutters);
   };
   const carriageways=roads.filter(r=>r.district==='hamasen'&&['tertiary','residential','living_street','unclassified','service'].includes(r.kind));
-  const roadFootprints=roads.filter(r=>r.district==='hamasen'&&!r.tunnel&&!r.bridge).flatMap(road=>{
-    const ribbon=roadRibbon(road.points,road.width);
-    const tris=geometryFootprints(ribbon);ribbon.dispose();return tris;
-  });
-  const cutRoad=surfaceCutters(roadFootprints);
+  // Surveyed kerb distances, eased where a street's section changes from one segment to the next.
+  const sections=roadSections(roads);
+  const kerbsAlong=(road:ContextRoad,line:Point2[])=>{
+    const section=sections.get(road),fixed={left:kerbOffset(road,-1),right:kerbOffset(road,1)};
+    return line.map(p=>section?sectionAt(section,p):fixed);
+  };
+  /** `line` moved to `beyond` metres outside the kerb on one side (negative: inside the carriageway). */
+  const kerbLine=(road:ContextRoad,line:Point2[],side:number,beyond:number)=>
+    offsetLineBy(line,kerbsAlong(road,line).map(kerb=>side*(kerb[sideKey(side)]+beyond)));
+  const roadCutters=new Map(roads.filter(r=>r.district==='hamasen'&&!r.tunnel&&!r.bridge).map(road=>{
+    const section=sections.get(road),ribbon=carriagewayRibbon(road,carriagewayMiddle(road,section),section);
+    const cutters=surfaceCutters(geometryFootprints(ribbon));ribbon.dispose();return [road,cutters] as const;
+  }));
+  const cutRoad=[...roadCutters.values()].flat();
+  const groundTint:Record<string,string>={parking:'#535654',yard:'#b5a692',paving:'#b4b1a9',plaza:'#c4bbaa',vacant:'#8f8c7c'};
   for(const surface of context.ground??[]){
-    if(surface.kind==='grass')continue;
-    const shape=new T.Shape(surface.polygon.map(([x,z])=>new T.Vector2(x,-z)));
-    add(new T.ShapeGeometry(shape).rotateX(-Math.PI/2),.004,surface.kind==='parking'?'#535654':surface.kind==='yard'?'#b5a692':'#b4b1a9');
-    if(surface.kind!=='parking')continue;
-    const [a,b]=surface.polygon,len=Math.hypot(b[0]-a[0],b[1]-a[1]);
-    const ux=(b[0]-a[0])/len,uz=(b[1]-a[1])/len;
-    const stall=(along:number,across:number):Point2=>[a[0]+ux*along-uz*across,a[1]+uz*along+ux*across];
-    for(const row of [7,22,36]){
-      const start=row===36?8:3,end=row===36?33:len-5;
-      const stops:Point2[]=[];
-      for(let along=start;along<=end;along+=2.6){
-        const head=stall(along,row),tail=stall(along,row+4.8);
-        if(!inPolygon(head,surface.polygon)||!inPolygon(tail,surface.polygon))continue;
-        stops.push(head);project([head,tail],.10,.018,'#e3e0d6');
+    const kind:string=surface.kind;
+    if(kind==='grass'){
+      // Concrete kerb around a lawn, on its outline. It stays under the rails (raised .018) where a lawn
+      // crosses a track, and is left off the edges that lie on the district boundary, where the lawn carries on.
+      const ring=surface.polygon;
+      let stretch:Point2[]=[];
+      const flush=()=>{if(stretch.length>1)project(stretch,.20,.0155,'#cfcabe');stretch=[];};
+      for(let n=0;n<ring.length;n++){
+        const a=ring[n],b=ring[(n+1)%ring.length],mx=(a[0]+b[0])/2,mz=(a[1]+b[1])/2;
+        const dx=b[0]-a[0],dz=b[1]-a[1],length=Math.hypot(dx,dz)||1,ox=-dz/length*.6,oz=dx/length*.6;
+        // An inner edge has district ground on both sides of it.
+        if(inPolygon([mx+ox,mz+oz],context.polygon)&&inPolygon([mx-ox,mz-oz],context.polygon)){if(!stretch.length)stretch.push(a);stretch.push(b);}
+        else flush();
       }
-      if(stops.length>1)project([stops[0],stops.at(-1)!],.10,.018,'#e3e0d6');
+      flush();
+      continue;
+    }
+    const shape=new T.Shape(surface.polygon.map(([x,z])=>new T.Vector2(x,-z)));
+    add(new T.ShapeGeometry(shape).rotateX(-Math.PI/2),.004,groundTint[kind]??groundTint.paving);
+    if(kind!=='parking')continue;
+    // Stalls follow the lot's own outline (the same layout parks the cars in hamasen-street-props).
+    const {stalls,rowAxis,canopy}=groundFields(surface);
+    const lot=parkingStalls(surface.polygon,rowAxis);
+    if(stalls!==false)for(const line of lot.lines)project(line,.10,.018,'#e3e0d6');
+    if(canopy==='solar'){
+      // Solar carport (太陽能棚): a tilted panel deck on a pair of posts over every run of stalls.
+      const yaw=-Math.atan2(lot.axis[1],lot.axis[0]);
+      const tilt=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),yaw)
+        .multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),.14));
+      for(const run of lot.runs){
+        const length=Math.hypot(run.to[0]-run.from[0],run.to[1]-run.from[1]);
+        if(length<2)continue;
+        const mx=(run.from[0]+run.to[0])/2,mz=(run.from[1]+run.to[1])/2,my=terrain.heightAt(mx,mz);
+        threeD.push(batchGeometry(box,new T.Matrix4().compose(new T.Vector3(mx,my+3.05,mz),tilt,new T.Vector3(length,.09,STALL_DEPTH+.5)),
+          new T.Color('#8d9498'),new T.Color('#2c3a55')));
+        // Posts stand on the stall dividers, every third stall and at both ends, never in a parking space.
+        const stallsInRun=Math.round(length/STALL_WIDTH);
+        for(let n=0;n<=stallsInRun;n+=n+3>stallsInRun&&n<stallsInRun?stallsInRun-n:3){
+          const t=n/stallsInRun,px=T.MathUtils.lerp(run.from[0],run.to[0],t),pz=T.MathUtils.lerp(run.from[1],run.to[1],t);
+          addBox3D(px,terrain.heightAt(px,pz)+1.5,pz,.16,3.0,.16,yaw,'#7b8287');
+        }
+      }
+      if(!lot.runs.length){
+        // A kerbside strip too narrow for a stall row (鼓山一路 Z18): one deck along the strip's long axis, posts every 7.5 m on its centre line.
+        const [ux,uz]=lot.axis,[nx,nz]=lot.across;
+        const us=surface.polygon.map(([x,z])=>x*ux+z*uz),ns=surface.polygon.map(([x,z])=>x*nx+z*nz);
+        const u0=Math.min(...us)+.5,u1=Math.max(...us)-.5,nMid=(Math.min(...ns)+Math.max(...ns))/2;
+        const width=Math.min(Math.max(...ns)-Math.min(...ns)-.4,STALL_DEPTH+.5),length=u1-u0;
+        if(length>=2&&width>=1.5){
+          const at=(u:number):Point2=>[ux*u+nx*nMid,uz*u+nz*nMid];
+          const [mx,mz]=at((u0+u1)/2),my=terrain.heightAt(mx,mz);
+          threeD.push(batchGeometry(box,new T.Matrix4().compose(new T.Vector3(mx,my+3.05,mz),tilt,new T.Vector3(length,.09,width)),
+            new T.Color('#8d9498'),new T.Color('#2c3a55')));
+          const posts=Math.max(1,Math.round(length/7.5));
+          for(let n=0;n<=posts;n++){
+            const [px,pz]=at(u0+.3+(length-.6)*n/posts);
+            if(inPolygon([px,pz],surface.polygon))addBox3D(px,terrain.heightAt(px,pz)+1.5,pz,.16,3.0,.16,yaw,'#7b8287');
+          }
+        }
+      }
     }
   }
   const occupiedSidewalk:ReturnType<typeof surfaceCutters>=[];
@@ -1367,7 +1697,43 @@ export function hamasenStreetGround(context:HamasenContext, roads:readonly Conte
     occupiedSidewalk.push(...footprint);
   };
   const grateBoxes:T.BufferGeometry[]=[];
+  const grates=(line:Point2[],side:number,out:number)=>{
+    for(let sIdx=1;sIdx<line.length;sIdx++){
+      const [ax,az]=line[sIdx-1],[bx,bz]=line[sIdx],segL=Math.hypot(bx-ax,bz-az);
+      if(segL<3)continue;
+      const tx=(bx-ax)/segL,tz=(bz-az)/segL,nx=-tz*side,nz=tx*side;
+      for(let d=2.2;d<segL-1.8;d+=4.2){
+        const gx=ax+tx*d+nx*out,gz=az+tz*d+nz*out;
+        if(!urban(gx,gz))continue;
+        const gRibbon=roadRibbon([[gx-tx*.28,gz-tz*.28],[gx+tx*.28,gz+tz*.28]],.26);
+        const gSurf=projectRoadGeometry(gRibbon,terrain,{offset:.019,cutters:cutRoad});
+        if(gSurf.getAttribute('position').count)grateBoxes.push(batchGeometry(gSurf,new T.Matrix4(),new T.Color('#3d4345')));
+        gRibbon.dispose();gSurf.dispose();
+      }
+    }
+  };
   for(const road of carriageways){
+    const section=corridorOf(road);
+    if(section.kerbM&&section.sidewalkM){
+      // Surveyed cross-section: kerb, footway out to the building line, and the kerbside lane inside the kerb.
+      const green=greenStripWidth(road);
+      for(const line of clippedRoadPaths(sections.get(road)?.points??road.points,bounds))for(const side of [-1,1]){
+        const key=sideKey(side),kerb=section.kerbM[key],walk=section.sidewalkM[key];
+        if(green>0){
+          // Painted pedestrian strip on the carriageway (標線型人行道) with its white edge line.
+          project(kerbLine(road,line,side,-green/2),green,.0135,'#4f8f6a');
+          project(kerbLine(road,line,side,-green),.10,.0165,'#e6e2d6');
+        }
+        if(walk>=.8){
+          sidewalk(kerbLine(road,line,side,.10),.20,'#d7d2c7',.020);
+          sidewalk(kerbLine(road,line,side,.20+(walk-.20)/2),walk-.20,'#beb9af',.018);
+        }else{
+          sidewalk(kerbLine(road,line,side,.19),.38,'#9d9a92',.016);
+          grates(line,side,kerb+.19);
+        }
+      }
+      continue;
+    }
     const surveyed=!!road.sidewalk&&!['no','separate','none'].includes(road.sidewalk);
     const arterial=surveyed||arterialSidewalks.has(road.name??'');
     const gutter=!arterial&&(gutterStreets.has(road.name??'')||road.kind==='service'||road.kind==='living_street');
@@ -1381,19 +1747,7 @@ export function hamasenStreetGround(context:HamasenContext, roads:readonly Conte
       }else{
         // Taiwanese old-town lane: flush concrete roadside gutter apron + cast-iron drainage grates (水溝蓋).
         sidewalk(offset(line,side*(road.width/2+.20)),.38,'#9d9a92',.016);
-        for(let sIdx=1;sIdx<line.length;sIdx++){
-          const [ax,az]=line[sIdx-1],[bx,bz]=line[sIdx],segL=Math.hypot(bx-ax,bz-az);
-          if(segL<3)continue;
-          const tx=(bx-ax)/segL,tz=(bz-az)/segL,nx=-tz*side,nz=tx*side;
-          for(let d=2.2;d<segL-1.8;d+=4.2){
-            const gx=ax+tx*d+nx*(road.width/2+.20),gz=az+tz*d+nz*(road.width/2+.20);
-            if(!urban(gx,gz))continue;
-            const gRibbon=roadRibbon([[gx-tx*.28,gz-tz*.28],[gx+tx*.28,gz+tz*.28]],.26);
-            const gSurf=projectRoadGeometry(gRibbon,terrain,{offset:.019,cutters:cutRoad});
-            if(gSurf.getAttribute('position').count)grateBoxes.push(batchGeometry(gSurf,new T.Matrix4(),new T.Color('#3d4345')));
-            gRibbon.dispose();gSurf.dispose();
-          }
-        }
+        grates(line,side,road.width/2+.20);
       }
     }
   }
@@ -1401,7 +1755,36 @@ export function hamasenStreetGround(context:HamasenContext, roads:readonly Conte
 
   // Intersection stop lines (停止線), red corner no-parking lines (紅線), yellow curb lines & scooter parking boxes (機車格).
   const junctions:Point2[]=[];
-  const namedVeh=carriageways.filter(r=>r.width>=4.8&&!r.visualOnly);
+  // Surveyed streets say what is painted on them. A street without the fields keeps the width and name rules.
+  const painted=(r:ContextRoad)=>corridorOf(r).marking;
+  // Their lines are strips of real width (the road texture would stretch them with the street): a white edge
+  // line along the inner edge of each kerbside lane and, on a centre-lined street, a double yellow line in
+  // the middle of what is left. Lines stop where another road crosses, as the texture layer's did.
+  const mileage=streetMileage(carriageways);
+  for(const road of carriageways){
+    if(!paintsGeometry(road)||painted(road)==='none')continue;
+    const bands=laneBands(road),green=greenStripWidth(road);
+    const others=[...roadCutters].flatMap(([other,cutters])=>other.id===road.id?[]:cutters);
+    for(const line of clippedRoadPaths(sections.get(road)?.points??road.points,bounds)){
+      const kerbs=kerbsAlong(road,line);
+      // Signed distances of the inner edge of each edge line from the mapped centreline.
+      const leftIn=kerbs.map(k=>-(k.left-green-bands.left-EDGE_LINE_WIDTH)),rightIn=kerbs.map(k=>k.right-green-bands.right-EDGE_LINE_WIDTH);
+      project(offsetLineBy(line,leftIn.map(d=>d-EDGE_LINE_WIDTH/2)),EDGE_LINE_WIDTH,.0165,'#e6e2d6',others);
+      project(offsetLineBy(line,rightIn.map(d=>d+EDGE_LINE_WIDTH/2)),EDGE_LINE_WIDTH,.0165,'#e6e2d6',others);
+      const dashedCentre=hasMarking(road,'dashed-white-centre');
+      if(painted(road)!=='centre'||bands.travel<(dashedCentre?MIN_DASHED_CENTRE_TRAVEL:MIN_CENTRE_LINE_TRAVEL))continue;
+      if(dashedCentre){
+        // A single dashed white line where the survey lists one; its rhythm runs on through the street's pieces.
+        const middle=offsetLineBy(line,leftIn.map((d,i)=>(d+rightIn[i])/2));
+        const before=mileage(road)+lateral(road.points,line[0][0],line[0][1]).along;
+        for(const dash of dashes(middle,before))project(dash,CENTRE_LINE_WIDTH,.0165,'#e6e2d6',others);
+        continue;
+      }
+      for(const half of [-1,1])project(offsetLineBy(line,leftIn.map((d,i)=>(d+rightIn[i])/2+half*(CENTRE_LINE_GAP+CENTRE_LINE_WIDTH)/2)),
+        CENTRE_LINE_WIDTH,.0165,'#d9b03c',others);
+    }
+  }
+  const namedVeh=carriageways.filter(r=>(painted(r)||r.width>=4.8)&&!r.visualOnly);
   for(let i=0;i<namedVeh.length;i++)for(let j=i+1;j<namedVeh.length;j++){
     const rA=namedVeh[i],rB=namedVeh[j];
     if(rA.name&&rA.name===rB.name)continue;
@@ -1410,25 +1793,43 @@ export function hamasenStreetGround(context:HamasenContext, roads:readonly Conte
       if(!hit||!inPolygon(hit,area)||Math.hypot(hit[0]-309.93,hit[1]-236.77)<14)continue;
       if(junctions.some(q=>Math.hypot(q[0]-hit[0],q[1]-hit[1])<12))continue;
       junctions.push(hit);
-      for(const [rd,segIdx,otherW] of [[rA,a,rB.width],[rB,b,rA.width]] as const){
-        if(rd.width<5.5)continue;
+      const greenCrossing=hasMarking(rA,'green-crosswalk')&&hasMarking(rB,'green-crosswalk');
+      for(const [rd,segIdx,other,otherIdx] of [[rA,a,rB,b],[rB,b,rA,a]] as const){
+        const lines=painted(rd);
+        if(lines?lines==='none':rd.width<5.5)continue;
         const p0=rd.points[segIdx-1],p1=rd.points[segIdx],segL=Math.hypot(p1[0]-p0[0],p1[1]-p0[1]);
         if(segL<4)continue;
         const ux=(p1[0]-p0[0])/segL,uz=(p1[1]-p0[1])/segL,nx=-uz,nz=ux;
         const distAlong=(hit[0]-p0[0])*ux+(hit[1]-p0[1])*uz;
+        // The cross street's kerb on each side of the junction: its right one where that normal points along this road.
+        const q0=other.points[otherIdx-1],q1=other.points[otherIdx],facing=(q1[0]-q0[0])*uz-(q1[1]-q0[1])*ux>0?1:-1;
+        // Between the edge lines of a surveyed street; an unsurveyed one keeps its halves about the mapped line.
+        const bands=lines?laneBands(rd):undefined,strip=greenStripWidth(rd);
+        const leftEdge=bands?-(kerbOffset(rd,-1)-strip-bands.left):-rd.width/2*.88,rightEdge=bands?kerbOffset(rd,1)-strip-bands.right:rd.width/2*.88;
+        const middle=bands?(leftEdge+rightEdge)/2:0;
         for(const dir of [-1,1]){
-          const stopAt=distAlong+dir*(otherW/2+1.9);
+          const mouth=kerbOffset(other,dir*facing);
+          const stopAt=distAlong+dir*(mouth+(greenCrossing?4.0:1.9));
           if(stopAt<1.2||stopAt>segL-1.2)continue;
           const sx=p0[0]+ux*stopAt,sz=p0[1]+uz*stopAt;
-          const half=rd.width*.44;
-          // Stop line across the approaching half of the carriageway.
-          const s0:Point2=dir<0?[sx+nx*.12,sz+nz*.12]:[sx-nx*half,sz-nz*half];
-          const s1:Point2=dir<0?[sx+nx*half,sz+nz*half]:[sx-nx*.12,sz-nz*.12];
+          if(greenCrossing){
+            // Green-based zebra (綠底斑馬線) between the junction mouth and the stop line.
+            const zebraAt=distAlong+dir*(mouth+2.1),zx=p0[0]+ux*zebraAt,zz=p0[1]+uz*zebraAt;
+            const left=kerbOffset(rd,-1)-.15,right=kerbOffset(rd,1)-.15;
+            project([[zx-nx*left,zz-nz*left],[zx+nx*right,zz+nz*right]],3.0,.0165,'#4f8f6a');
+            for(let across=-left+.45;across<right-.3;across+=.9)
+              project([[zx+nx*across-ux*1.3,zz+nz*across-uz*1.3],[zx+nx*across+ux*1.3,zz+nz*across+uz*1.3]],.45,.0195,'#e8e3d6');
+          }
+          // Stop line across the approaching lane: on the right of travel, from the middle to that side's edge line.
+          const from=dir<0?middle+.12:leftEdge,to=dir<0?rightEdge:middle-.12;
+          const s0:Point2=[sx+nx*from,sz+nz*from],s1:Point2=[sx+nx*to,sz+nz*to];
           project([s0,s1],.32,.017,'#eae5d8');
           // Red no-parking curb lines (禁止臨時停車紅線) flanking the junction approach.
           const rEnd=Math.max(.5,Math.min(segL-.5,stopAt+dir*5.2));
+          // Red lines only where the survey lists them; unsurveyed streets keep them at every junction.
+          if(corridorOf(rd).specialMarkings&&!hasMarking(rd,'red-line'))continue;
           for(const cSide of [-1,1]){
-            const edgeOff=cSide*(rd.width/2-.16);
+            const edgeOff=cSide*(kerbOffset(rd,cSide)-.16);
             project([[sx+nx*edgeOff,sz+nz*edgeOff],[p0[0]+ux*rEnd+nx*edgeOff,p0[1]+uz*rEnd+nz*edgeOff]],.11,.017,'#b54540');
           }
         }
@@ -1437,22 +1838,29 @@ export function hamasenStreetGround(context:HamasenContext, roads:readonly Conte
   }
   // White scooter parking boxes (機車停車格) & commercial yellow lines along kerbside blocks.
   for(const road of namedVeh){
-    if(!scooterBoxStreets.has(road.name??''))continue;
+    const lanes=corridorOf(road).parkingLane;
+    if(!lanes&&!scooterBoxStreets.has(road.name??''))continue;
     const wide=road.width>=7.5;
-    const boxDepth=wide?1.55:.78,boxStep=wide?.86:1.90;
-    const innerOff=road.width/2-.28,outerOff=innerOff-boxDepth;
+    const green=greenStripWidth(road),bands=laneBands(road);
     for(let sIdx=1;sIdx<road.points.length;sIdx++){
       const [ax,az]=road.points[sIdx-1],[bx,bz]=road.points[sIdx],segL=Math.hypot(bx-ax,bz-az);
       if(segL<14)continue;
       const tx=(bx-ax)/segL,tz=(bz-az)/segL,nx=-tz,nz=tx;
       for(const side of [-1,1]){
+        // Boxes sit just inside the kerb on the sides the survey marks for scooters.
+        // They are as deep as the scooters standing in them: square or angled to the kerb, or parallel.
+        const pose=lanes?scooterPose(road,side):wide?'square':'parallel';
+        if(!pose)continue;
+        const boxDepth=pose==='parallel'?.78:lanes?Math.min(1.55,bands[sideKey(side)]-.25):1.55;
+        const boxStep=pose==='square'?.86:pose==='angled'?.95:1.90;
+        const innerOff=kerbOffset(road,side)-green-(lanes?.06:.28),outerOff=innerOff-boxDepth;
         let runStart:Point2|undefined,runEnd:Point2|undefined,slots=0;
         for(let d=6.5;d<segL-6.5;d+=boxStep){
           const cx=ax+tx*d,cz=az+tz*d;
           if(junctions.some(j=>Math.hypot(j[0]-cx,j[1]-cz)<8.5))continue;
           const blockIdx=Math.floor(d/9);
           if((blockIdx+sIdx+(side>0?1:0))%3===0){
-            if(slots>=3&&runStart&&runEnd)project([runStart,runEnd],.08,.016,'#e6e2d6');
+            if(!lanes&&slots>=3&&runStart&&runEnd)project([runStart,runEnd],.08,.016,'#e6e2d6');
             runStart=undefined;runEnd=undefined;slots=0;
             continue;
           }
@@ -1463,11 +1871,12 @@ export function hamasenStreetGround(context:HamasenContext, roads:readonly Conte
           if(!runStart)runStart=pOut;
           runEnd=pOut;slots++;
         }
-        if(slots>=3&&runStart&&runEnd)project([runStart,runEnd],.08,.016,'#e6e2d6');
+        // The edge line of a surveyed street already closes the boxes on the carriageway side.
+        if(!lanes&&slots>=3&&runStart&&runEnd)project([runStart,runEnd],.08,.016,'#e6e2d6');
         // Yellow curb line on mid-block segments opposite scooter bays.
         if(segL>22&&(sIdx+(side>0?1:0))%3===0){
           const y0=Math.min(segL-7,8),y1=Math.max(y0+4,Math.min(segL-8,20));
-          const off=side*(road.width/2-.16);
+          const off=side*(kerbOffset(road,side)-.16);
           const aPt:Point2=[ax+tx*y0+nx*off,az+tz*y0+nz*off],bPt:Point2=[ax+tx*y1+nx*off,az+tz*y1+nz*off];
           if(!junctions.some(j=>Math.hypot(j[0]-aPt[0],j[1]-aPt[1])<8))project([aPt,bPt],.10,.016,'#cfa23a');
         }
@@ -1481,21 +1890,30 @@ export function hamasenStreetGround(context:HamasenContext, roads:readonly Conte
     const a=crossing.points.at(-1)!,b=crossing.points.at(-2)!;
     const length=Math.hypot(b[0]-a[0],b[1]-a[1]),ux=(b[0]-a[0])/length,uz=(b[1]-a[1])/length;
     const at=(along:number,across:number):Point2=>[a[0]+ux*along-uz*across,a[1]+uz*along+ux*across];
-    const half=crossing.width/2-.15;
-    project([at(7,-half),at(7,half)],5.6,.017,'#535654');
-    for(let i=0;i<6;i++){
-      const across=(i-2.5)*1.13;
+    // `across` runs towards the left of the road's own direction: between its two kerbs, wherever they are.
+    const low=-(kerbOffset(crossing,1)-.15),high=kerbOffset(crossing,-1)-.15,mid=(low+high)/2;
+    const bars=corridorOf(crossing).kerbM?Math.max(2,Math.floor((high-low)/1.13)):6;
+    project([at(7,low),at(7,high)],5.6,.017,'#535654');
+    for(let i=0;i<bars;i++){
+      const across=mid+(i-(bars-1)/2)*1.13;
       project([at(5.4,across),at(8.6,across)],.54,.020,'#e8e3d6');
     }
-    project([at(4.55,-half),at(4.55,-.18)],.24,.020,'#e8e3d6');
-    project([at(9.45,.18),at(9.45,half)],.24,.020,'#e8e3d6');
-    for(const side of [-1,1])project([at(2.1,side*half),at(14,side*half)],.13,.020,'#ae4844');
+    project([at(4.55,low),at(4.55,mid-.18)],.24,.020,'#e8e3d6');
+    project([at(9.45,mid+.18),at(9.45,high)],.24,.020,'#e8e3d6');
+    for(const edge of [low,high])project([at(2.1,edge),at(14,edge)],.13,.020,'#ae4844');
   }
   for(const rail of context.rails??[]){
     if(rail.kind==='subway')continue;
+    const bed=trackbedOf(rail);
     for(const line of clippedRoadPaths(rail.points,bounds)){
-      project(line,2.0,.002,'#88867b');
       const halfGauge=rail.kind==='light_rail'?.7175:.5335;
+      if(!bed||bed==='ballast')project(line,2.0,.002,TRACKBED_TINT.ballast);
+      else{
+        // Grass track (草皮軌道) or a paved crossing/platform section, 2.6 m wide.
+        project(line,TRACKBED_WIDTH,.002,TRACKBED_TINT[bed]);
+        // Pale concrete rail seats show through the turf under both rails.
+        if(bed==='grass')for(const side of [-1,1])project(offset(line,side*halfGauge),.36,.010,RAIL_SEAT_TINT);
+      }
       project(offset(line,-halfGauge),.095,.018,'#4a5355');project(offset(line,halfGauge),.095,.018,'#4a5355');
     }
   }

@@ -51,7 +51,7 @@ export async function mountCampusMap(root: HTMLElement, base: string, hooks: Map
 <ol class="cm-chapters"></ol><div class="cm-actions"><button class="primary" data-go="story">開始導覽</button><button data-go="overview">先鳥瞰全校</button></div></section>
 <section class="cm-filter" aria-label="依類別篩選"><h2>地圖圖例</h2><div class="cm-chips"></div></section>
 <section class="cm-card" hidden></section>
-<p class="cm-attrib">底圖 © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>、<a href="https://docs.overturemaps.org/attribution/" target="_blank" rel="noopener">Overture Maps Foundation</a>（ODbL）。建築依開放圖資與校園平面圖對位。</p>
+<p class="cm-attrib">底圖 © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>、<a href="https://docs.overturemaps.org/attribution/" target="_blank" rel="noopener">Overture Maps Foundation</a>（ODbL）；哈瑪星部分樓層參考高雄市政府、內政部實價登錄與門牌開放資料（<a href="https://data.gov.tw/license" target="_blank" rel="noopener">政府資料開放授權條款第 1 版</a>）。建築依開放圖資與校園平面圖對位，不確定處為示意。</p>
 </aside></div>`;
   const svg = root.querySelector<SVGSVGElement>('.cm-svg')!;
   const card = root.querySelector<HTMLElement>('.cm-card')!;

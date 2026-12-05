@@ -12,12 +12,11 @@ import json
 import math
 import re
 
-from shapely.affinity import rotate, translate
-from shapely.geometry import LineString, Point, Polygon, box
-from shapely.ops import unary_union
+from shapely.geometry import LineString, Point
+from shapely.ops import nearest_points
 
-from apply_hamasen import (DISTRICT, GRAPH, MODEL_WAYS, PLAY_AREA, POIS, ROOT, SHOPFRONTS, STRUCTURE,
-                           VEHICLE_KINDS, Terrain, arcade_piers, ground_footprint)
+from apply_hamasen import (DISTRICT, GRAPH, POIS, ROOT, SHOPFRONTS, STRUCTURE,
+                           Terrain, shop_candidates, shop_stand_masks)
 
 INFO = ROOT / 'public/data/campus-info.json'
 CONTENT = POIS.with_name('content-final.json')
@@ -34,9 +33,55 @@ LANDMARKS = {
     'lrt-hamasen': ('hamasen-light-rail', (942.5, 563)),
     'takao-railway-museum': ('hamasen-railway-museum', (918.3, 536.4)),
     'gushan-ferry-pier': ('hamasen-gushan-ferry', (376.35, 737.4)),
+    # Landmarks without a GLB of their own (model None); their label position is in LANDMARK_SUBJECTS.
+    # Xinbin, clear of the kerbs measured in artifacts/v15/w1/road-widths.json: the plaza before the
+    # bank's north front (17 m from the centre line of 臨海三路, kerb 13.2 m), the pavement on the
+    # trade building's east side (7.2 m from 捷興二街, kerb 3.1 m) and the 鼓山一路 side of the
+    # weatherboarded corner house that stands for the old block (4.1 m, kerb 2.4 m).
+    'former-sanwa-bank': (None, (826.4, 475.5)),
+    'hamasen-trade-building': (None, (852.8, 492.7)),
+    'shinhamacho-block': (None, (804.2, 673.1)),
+    # Far silhouettes outside the terrain: the approach is a viewpoint with a clear plan sightline, on
+    # the rail park's east side (warehouses, C13) and on the quay north of the ferry terminal (consulate).
+    'pier2-penglai-warehouses': (None, (969, 585)),
+    'lrt-c13-penglai-pier2': (None, (964, 478)),
+    'takow-british-consulate': (None, (356, 700)),
 }
-# The ferry sign is on the southern half of the long street facade.
-LANDMARK_SUBJECTS = {'gushan-ferry-pier': (365.07, 741.69)}
+# The ferry sign is on the southern half of the long street facade. The Xinbin sites use footprint
+# centroids from artifacts/v15/w1/landmark-coords.json, and the corner house for the old block.
+# A far landmark lies off the map sheet (x <= 1008, z <= 752), so its position is a marker 8 m inside
+# the sheet edge on the side it lies. The two eastern markers are spread along that edge (z 450 and
+# 640) because the phone-sized campus overview has no room for both names any closer to the station
+# labels; the consulate's is where the line from the viewpoint meets the southern edge.
+# FAR_LABELS holds the real locations, which the scene label and the avatar's turn use.
+LANDMARK_SUBJECTS = {
+    'gushan-ferry-pier': (365.07, 741.69),
+    'former-sanwa-bank': (820.16, 485.33),
+    'hamasen-trade-building': (846.33, 489.03),
+    'shinhamacho-block': (802.72, 669.86),
+    'pier2-penglai-warehouses': (1000, 640),
+    'lrt-c13-penglai-pier2': (1000, 450),
+    'takow-british-consulate': (267.32, 744),
+}
+# Further standing points, tried in order when a regenerated street network leaves the first one
+# on a carriageway or more than 25 m from a street node.
+LANDMARK_FALLBACKS = {
+    'former-sanwa-bank': [(829.8, 477.5), (811.2, 480.8)],
+    'hamasen-trade-building': [(852.1, 492.3), (851.5, 479.9)],
+    'shinhamacho-block': [(805.2, 671.4), (799.7, 674.7)],
+    'pier2-penglai-warehouses': [(966, 585), (972, 585)],
+    'lrt-c13-penglai-pier2': [(962, 476), (960, 476), (958, 474)],
+    'takow-british-consulate': [(356, 704), (356, 696)],
+}
+# Far landmarks: where the scene label floats (warehouse and C13 centroids and the hilltop residence,
+# from landmark-coords.json), its height above the ground the game reads there, and the distance at
+# which it shows (viewpoint distance plus a margin). The terrain clamps to its edge outside the grid,
+# so the consulate's height includes the schematic 30 m hill above the grid's last row.
+FAR_LABELS = {
+    'pier2-penglai-warehouses': ((1216.65, 657.65), 10, 300),
+    'lrt-c13-penglai-pier2': ((1376.78, 668.22), 6, 480),
+    'takow-british-consulate': ((49.87, 851.9), 26, 380),
+}
 
 
 def read(path):
@@ -52,33 +97,6 @@ def graph_text(graph):
     return json.dumps(graph, ensure_ascii=False, separators=(',', ':')) + '\n'
 
 
-def shop_candidates(front, approach):
-    if 'approach' in front:
-        yield front['approach']
-    elif approach:
-        yield approach
-    x, z = front['x'], front['z']
-    nx, nz = front['facing']
-    # Recessed doors and very narrow waterfront alleys can put the supplied
-    # approach inside a footprint. Try the outside normal and nearby frontage.
-    for offset in (1.2, 1.6, 2, 2.5, 3, 3.6, 4.2, .8, .5):
-        for side in (0, -.6, .6, -1.2, 1.2, -2, 2, -3, 3):
-            yield x + nx * offset - nz * side, z + nz * offset + nx * side
-
-
-def model_footprints(placements):
-    for model in LANDMARKS.values():
-        model_id = model[0]
-        place = placements[model_id]
-        yaw = place['yaw']
-        for part in read(MODELS / f'{model_id}.collision.json')['boxes']:
-            x, _, z = part['center']
-            w, _, d = part['size']
-            rect = rotate(box(-w/2, -d/2, w/2, d/2), -part['yaw'], origin=(0, 0), use_radians=True)
-            rect = translate(rect, x, z)
-            yield translate(rotate(rect, -yaw, origin=(0, 0), use_radians=True), *place['centroid'])
-
-
 def add_pois(graph):
     context = read(STRUCTURE)['context']
     sources = read(POIS)
@@ -90,18 +108,9 @@ def add_pois(graph):
     placements = read(MODELS / 'placements.json')
     terrain = Terrain()
     buildings = [b for kind in ('background', 'landmarks') for b in context[kind]]
-    footprints = [ground_footprint(b) for b in buildings if not b.get('visualOnly')
-                  and b.get('osmId') not in MODEL_WAYS
-                  and not (b['id'].startswith('osm-') and b['id'].split('-')[1].isdigit()
-                           and int(b['id'].split('-')[1]) in MODEL_WAYS)]
-    footprints.extend(pier for b in buildings for pier in arcade_piers(b))
-    footprints.extend(model_footprints(placements))
-    solid = unary_union(footprints).buffer(.34)
-    usable = DISTRICT.intersection(PLAY_AREA.buffer(-.38))
-    streets = [(LineString(r['points']), r['width']) for r in context['roads']
-               if r.get('district') == 'hamasen' and r['kind'] in VEHICLE_KINDS and not r.get('tunnel')]
-    lane_centers = unary_union([line.buffer(min(width * .24, 1.6)) for line, width in streets])
-    water = unary_union([Polygon(w['points']) for w in context['water'] if w['kind'] == 'water'])
+    by_id = {b['id']:b for b in buildings}
+    usable, solid, lanes, water = shop_stand_masks(buildings, context['roads'], context['water'])
+    has_measured_widths = context.get('hamasen', {}).get('measuredWidths', False)
     approaches = {s['id']: s['approach'] for b in buildings for s in b.get('shopfronts', [])}
     nodes, edges, kinds, anchors = (graph[key] for key in ('nodes', 'edges', 'edgeKind', 'anchors'))
     previous = graph.pop('hamasenPois', None)
@@ -135,20 +144,33 @@ def add_pois(graph):
         place = places[key]
         if key in LANDMARKS:
             model, entrance = LANDMARKS[key]
-            candidates = [entrance]
-            position = LANDMARK_SUBJECTS.get(key, placements[model]['centroid'])
-            label_height = place['appearance']['heightM'] + 1
+            candidates = [entrance, *LANDMARK_FALLBACKS.get(key, ())]
+            if key != 'mrt-hamasen-exit-1' and has_measured_widths and lanes.contains(Point(entrance)):
+                # A wider measured carriageway can cover a previously inferred
+                # landing. Follow its shortest approach to the nearby pavement.
+                entrance_point = Point(entrance)
+                kerb = nearest_points(entrance_point, lanes.boundary)[1]
+                distance = kerb.distance(entrance_point)
+                if 0 < distance <= 5:
+                    nx, nz = (kerb.x-entrance[0])/distance, (kerb.y-entrance[1])/distance
+                    candidates.extend((kerb.x+nx*d,kerb.y+nz*d) for d in (.4,.8,1.2))
+            hosts = place.get('buildingIds', [])
+            position = list(LANDMARK_SUBJECTS[key]) if key in LANDMARK_SUBJECTS else placements[model]['centroid']
+            far, label_height, label_distance = FAR_LABELS.get(key, (None, place['appearance']['heightM'] + 1, None))
             street = place['street']
         else:
             front = fronts[key]
-            candidates = shop_candidates(front, approaches.get(key))
+            if front['buildingId'] not in by_id:
+                raise ValueError(f'{key}: missing generated storefront host {front["buildingId"]}')
+            hosts = [front['buildingId']]
+            candidates = shop_candidates(front, approaches.get(key), by_id[front['buildingId']] if has_measured_widths else None)
             position = [front['x'], front['z']]
-            label_height = 4.5
+            far, label_height, label_distance = None, 4.5, None
             street = front['street']
         for candidate in candidates:
             x, z = (round(v, 2) for v in candidate)
             point = Point(x, z)
-            if not usable.covers(point) or solid.covers(point) or lane_centers.covers(point) or water.covers(point):
+            if not usable.covers(point) or solid.covers(point) or lanes.covers(point) or water.covers(point):
                 continue
             y = round(terrain.y(x, z), 2)
             nearby = sorted((math.dist((x, z), pos), n, pos) for n, pos in street_nodes)
@@ -174,7 +196,9 @@ def add_pois(graph):
                 kinds.append('anchor-link')
         anchors[pid] = {'node': n, 'label': card['name'], 'source': str(POIS.relative_to(ROOT))}
         result[pid] = {**card, 'poi': {'position': position, 'approach': nodes[n]['p'], 'labelHeight': label_height,
-                                      'street': street, 'buildingIds': place.get('buildingIds', [place.get('buildingId')])}}
+                                      'street': street, 'buildingIds': hosts}}
+        if far:
+            result[pid]['poi'].update(labelPosition=list(far), labelDistance=label_distance)
     graph['stats'].update(nodes=len(nodes), edges=len(edges), totalLength=round(sum(e[2] for e in edges), 1))
     graph['hamasenPois'] = {'baseNodes': base_nodes, 'baseEdges': base_edges}
     return result

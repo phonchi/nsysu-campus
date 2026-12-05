@@ -1,6 +1,7 @@
 """v14 water browser acceptance, one capped Chromium per segment (~3 min).
 
-Env: V14_QA_OUT (dir), CAMPUS_WALK_URL (preview, default http://127.0.0.1:4173/), V14_QA_SEG = sail|shore|quiz.
+Env: V14_QA_OUT (dir), CAMPUS_WALK_URL (preview, default http://127.0.0.1:4173/), V14_QA_SEG = sail|race|shore|quiz|party|leave.
+leave: start the sail race, check 結束本次活動 needs a second E within 4 s and the race is offered again at once.
 sail : rent the Laser at the beach rack (E list), HUD + wind, move the craft (qaCraftPlace) to the west edge and the
        south lookout, screenshot day views, open the minimap, one-tap return, check old save keys unchanged.
 shore: sail-view regatta day and sunset (spec §6 M4).
@@ -168,6 +169,45 @@ async def run(report):
             await aim(page, math.atan2(-(-580 + 720), -(580 - 310))); await page.wait_for_timeout(1500)
             step('race-after-move', hud=await page.evaluate('campusWalk.qaWaterHud'))
             await page.screenshot(path=str(OUT / '11-lighthouse-crop.png'), clip={'x': 300, 'y': 120, 'width': 360, 'height': 140}); report['shots'].append('11-lighthouse-crop.png')
+        elif SEG == 'leave':
+            # 3df6e95: mid-race E defaults to 結束本次活動; it must need a second press within 4 s, and a
+            # player-started (POI) race must be offered again at once (no 600 s cooldown).
+            await launch_sail(page)
+            await page.evaluate('campusWalk.qaCraftPlace(-800,-232,0)'); await page.wait_for_timeout(1500)
+            await aim(page, 0)
+            await page.wait_for_function('[...document.querySelectorAll("[data-interaction]")].some(b=>b.dataset.interaction.includes("start-we-buoy-race-sail"))', timeout=30000)
+            start = next(x for x in await rows(page) if 'start-we-buoy-race-sail' in x['id'])
+            await page.locator(f'[data-interaction="{start["id"]}"]').click(); await page.wait_for_timeout(2500)
+            await page.evaluate('document.activeElement?.blur()')
+            leave_row = lambda rs: next((x for x in rs if x['id'].endswith('-leave')), None)
+            # Rows render the key hint first ("E結束本次活動"), so compare the label without it.
+            label = lambda r: (r or {}).get('label', '').removeprefix('E')
+            text = lambda: page.evaluate('document.body.innerText.split("\\n").filter(l=>/結束|再按一次|繞標|取消/.test(l)).slice(0,8)')
+            r0 = await rows(page)
+            step('race-running', leave=leave_row(r0), top=r0[:3], hud=await page.evaluate('campusWalk.qaWaterHud'))
+            await shot(page, '14-race-running.png', report)
+            await page.keyboard.press('e'); await page.wait_for_timeout(800)
+            r1 = await rows(page)
+            step('first-e', leave=leave_row(r1), text=await text())
+            await shot(page, '15-leave-armed.png', report)
+            await page.wait_for_timeout(4600)
+            r2 = await rows(page)
+            step('after-4s', leave=leave_row(r2))
+            await page.keyboard.press('e'); await page.wait_for_timeout(800)
+            r3 = await rows(page)
+            step('e-after-timeout', leave=leave_row(r3), text=await text())
+            await page.keyboard.press('e'); await page.wait_for_timeout(1500)
+            r4 = await rows(page)
+            step('second-e', leave=leave_row(r4), start=[x for x in r4 if 'start-we-buoy-race-sail' in x['id']], text=await text(), hud=await page.evaluate('campusWalk.qaWaterHud'))
+            await shot(page, '16-left-and-offered.png', report)
+            report['verdict'] = {
+                'running_has_leave': label(leave_row(r0)) == '結束本次活動',
+                'first_e_arms_not_ends': label(leave_row(r1)) == '再按一次確認結束',
+                'arm_expires_after_4s': label(leave_row(r2)) == '結束本次活動',
+                'e_after_expiry_rearms': label(leave_row(r3)) == '再按一次確認結束',
+                'second_e_ends': leave_row(r4) is None,
+                'race_offered_again_at_once': any('start-we-buoy-race-sail' in x['id'] for x in r4),
+            }
         elif SEG == 'party':
             # Remote Laser rendering (v3 'sail'): host a room, a hold bot sits on the offshore sail stage.
             import math

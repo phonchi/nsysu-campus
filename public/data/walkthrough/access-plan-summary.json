@@ -17,7 +17,7 @@
     "MS.json": "33e484bb1731814897c72a10f3a77df2020431a7b47928cfa087b2d9664364f1",
     "EV.json": "62cda45259e9fbffc445059db3d2a53c2081e0e70bb7810efdf8ed6074eac5d8"
   },
-  "accessPlanSHA256": "17010a9f1f40c7e114940246f94e77ae7a18aa6cd133346d2ba88a3003677d91",
+  "accessPlanSHA256": "8acde99de4d18833149028fa4af7ff93824d27aacc13ac154997b66391aa5433",
   "floors": {
     "SC-B1": {
       "reachableRooms": 38,

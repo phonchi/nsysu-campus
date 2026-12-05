@@ -1,5 +1,6 @@
 import * as T from 'three';
 import type { Terrain, TerrainSurface } from './terrain';
+import { centreShift, paintsGeometry, roadSections, sectionAt, sectionMiddle, type RoadSection } from './hamasen-corridor';
 export type Point2=[number,number];
 export type SurfaceVertex={x:number;z:number;u:number;v:number;y?:number};
 type Vertex=SurfaceVertex;
@@ -82,21 +83,43 @@ export function roadRibbon(points:Point2[],width:number):T.BufferGeometry{
  }
  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pos,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(index);return g;
 }
+/** A ribbon between two sideways distances from the line (positive to the right), given at every vertex. */
+export function ribbonBetween(points:readonly Point2[],from:readonly number[],to:readonly number[]):T.BufferGeometry{
+ const pos:number[]=[],uv:number[]=[],index:number[]=[];let distance=0;
+ for(let i=0;i<points.length;i++){
+  const p=points[i],a=points[Math.max(0,i-1)],b=points[Math.min(points.length-1,i+1)];let dx=b[0]-a[0],dz=b[1]-a[1];const len=Math.hypot(dx,dz)||1;dx/=len;dz/=len;
+  if(i)distance+=Math.hypot(p[0]-points[i-1][0],p[1]-points[i-1][1]);
+  pos.push(p[0]-dz*to[i],0,p[1]+dx*to[i],p[0]-dz*from[i],0,p[1]+dx*from[i]);uv.push(0,distance/6,1,distance/6);
+  if(i){const k=i*2;index.push(k-2,k-1,k,k-1,k+1,k);}
+ }
+ const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pos,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(index);return g;
+}
+/** The line a carriageway is drawn along: midway between its surveyed kerbs, else the mapped centreline. */
+export const carriagewayMiddle=(road:{points:Point2[]},section?:RoadSection)=>section?sectionMiddle(section):road.points;
+/** The carriageway on (a clipped part of) that line: as wide as its kerbs are apart there, else `width`. */
+export function carriagewayRibbon(road:{width:number},points:Point2[],section?:RoadSection):T.BufferGeometry{
+ if(!section)return roadRibbon(points,road.width);
+ const half=points.map(p=>{const kerb=sectionAt(section,p);return (kerb.left+kerb.right)/2;});
+ return ribbonBetween(points,half.map(h=>-h),half);
+}
 export function geometryFootprints(g:T.BufferGeometry):Point2[][]{
  const p=g.attributes.position,ix=g.index,count=ix?.count??p.count,out:Point2[][]=[];
  for(let k=0;k<count;k+=3){const tri:[number,number][]=[];for(let j=0;j<3;j++){const n=ix?ix.getX(k+j):k+j;tri.push([p.getX(n),p.getZ(n)]);}out.push(tri);}return out;
 }
-export interface SurfaceRoad {id:string;kind:string;width:number;points:Point2[];tunnel?:boolean;bridge?:boolean;visualOnly?:true}
+export interface SurfaceRoad {id:string;kind:string;width:number;points:Point2[];tunnel?:boolean;bridge?:boolean;visualOnly?:true;marking?:'none'|'edge'|'centre';district?:string}
 export interface RoadLayer {id:string;foot:boolean;base:T.BufferGeometry;markings?:T.BufferGeometry}
 export function buildRoadLayers(roads:readonly SurfaceRoad[],terrain:Terrain,box:[number,number,number,number],exclude:Point2[][]=[],southVisualLimit=box[3]):RoadLayer[]{
  const foot=(r:SurfaceRoad)=>['footway','path','steps','pedestrian','cycleway'].includes(r.kind);
- const paths=roads.filter(r=>!r.tunnel).sort((a,b)=>Number(foot(a))-Number(foot(b))||b.width-a.width).flatMap(r=>clippedRoadPaths(r.points,r.visualOnly?[box[0],box[1],box[2],southVisualLimit]:box).map(points=>{const source=roadRibbon(points,r.width);return {r,source,polys:geometryFootprints(source)};}));
+ const sections=roadSections(roads);
+ const paths=roads.filter(r=>!r.tunnel).sort((a,b)=>Number(foot(a))-Number(foot(b))||b.width-a.width).flatMap(r=>clippedRoadPaths(carriagewayMiddle(r,sections.get(r)),r.visualOnly?[box[0],box[1],box[2],southVisualLimit]:box).map(points=>{const source=carriagewayRibbon(r,points,sections.get(r));return {r,source,polys:geometryFootprints(source)};}));
  const layers:RoadLayer[]=[],solid=surfaceCutters(exclude),used:Cutter[]=[];
  const all=paths.map(p=>surfaceCutters(p.polys));
  for(let k=0;k<paths.length;k++){
   const {r,source}=paths[k],base=projectRoadGeometry(source,terrain,{offset:.006,cutters:[...solid,...used]});
   // The road union is a single surface. At crossings, every incoming edge/centre marking stops.
-  const markings=foot(r)?undefined:projectRoadGeometry(source,terrain,{offset:.012,cutters:[...solid,...all.flatMap((c,i)=>paths[i].r.id===r.id?[]:c)]});
+  // A lane surveyed without painted lines (marking 'none') gets no marking layer at all, and neither does a
+  // district street whose lines hamasen-art draws at their real width.
+  const markings=foot(r)||r.marking==='none'||paintsGeometry(r)?undefined:projectRoadGeometry(source,terrain,{offset:.012,cutters:[...solid,...all.flatMap((c,i)=>paths[i].r.id===r.id?[]:c)]});
   if(base.attributes.position.count)layers.push({id:r.id,foot:foot(r),base,markings});else {base.dispose();markings?.dispose();}
   used.push(...all[k]);source.dispose();
  }
@@ -113,13 +136,15 @@ export function crosswalkStripes(roads:readonly SurfaceRoad[]):CrossingStripe[]{
   if(r.id.startsWith('hamasen-')&&Math.hypot(x-309.93,z-236.77)<12)continue; // East portal uses the photo-informed crossing placement.
   if(centres.some(p=>Math.hypot(p[0]-x,p[1]-z)<6))continue;centres.push([x,z]);
   const len=Math.hypot(d[0]-c[0],d[1]-c[1]),ux=(d[0]-c[0])/len,uz=(d[1]-c[1])/len;
-  for(let k=-2;k<=2;k++){const cx=x+ux*k*.9,cz=z+uz*k*.9;out.push({roadId:r.id,polygon:[[-.225,-r.width*.45],[.225,-r.width*.45],[.225,r.width*.45],[-.225,r.width*.45]].map(([along,across])=>[cx+along*ux-across*uz,cz+along*uz+across*ux])});}
+  const shift=centreShift(r);
+  for(let k=-2;k<=2;k++){const cx=x+ux*k*.9,cz=z+uz*k*.9;out.push({roadId:r.id,polygon:[[-.225,shift-r.width*.45],[.225,shift-r.width*.45],[.225,shift+r.width*.45],[-.225,shift+r.width*.45]].map(([along,across])=>[cx+along*ux-across*uz,cz+along*uz+across*ux])});}
  }
  return out;
 }
 /** Stripe footprint is clipped to its same-level carriageway before projecting onto terrain. */
 export function buildCrosswalkGeometry(roads:readonly SurfaceRoad[],terrain:Terrain,box:[number,number,number,number],exclude:Point2[][]=[]){
- const footprints=new Map<string,Point2[][]>();for(const r of roads){const polygons:Point2[][]=[];for(const points of clippedRoadPaths(r.points,box)){const g=roadRibbon(points,r.width);polygons.push(...geometryFootprints(g));g.dispose();}footprints.set(r.id,polygons);}
+ const sections=roadSections(roads);
+ const footprints=new Map<string,Point2[][]>();for(const r of roads){const polygons:Point2[][]=[];for(const points of clippedRoadPaths(carriagewayMiddle(r,sections.get(r)),box)){const g=carriagewayRibbon(r,points,sections.get(r));polygons.push(...geometryFootprints(g));g.dispose();}footprints.set(r.id,polygons);}
  const positions:number[]=[],uv:number[]=[];
  for(const stripe of crosswalkStripes(roads))for(const tri of footprints.get(stripe.roadId)??[]){const clipped=intersect(stripe.polygon.map(toVertex),tri.map(toVertex));if(clipped.length<3)continue;for(let k=1;k<clipped.length-1;k++)for(const p of [clipped[0],clipped[k],clipped[k+1]]){positions.push(p.x,0,p.z);uv.push(0,0);}}
  const source=new T.BufferGeometry();source.setAttribute('position',new T.Float32BufferAttribute(positions,3));source.setAttribute('uv',new T.Float32BufferAttribute(uv,2));const out=projectRoadGeometry(source,terrain,{offset:.018,exclude});source.dispose();return out;

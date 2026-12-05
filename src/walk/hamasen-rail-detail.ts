@@ -3,6 +3,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import survey from '../../public/data/terrain/hamasen-rail-backdrop.json';
 import type { CampusStructure, Point2 } from '../walk-types';
 import { inPolygon, type Terrain } from '../world/terrain';
+import { FAR_LANDMARK_OSM_IDS } from '../world/hamasen-far-landmarks';
+import { RAIL_SEAT_TINT, TRACKBED_TINT, TRACKBED_WIDTH, trackbedOf, type Trackbed } from '../world/hamasen-corridor';
 
 type Context = CampusStructure['context'];
 type HeightAt = (x: number, z: number) => number | null;
@@ -166,6 +168,8 @@ function addSkyline(group: T.Group, heightAt: HeightAt) {
  const warehouseRoof = new T.Color('#7d5646'), warehouseRidge = new T.Color('#8e6451');
 
  for (const building of survey.buildings) {
+  // The Penglai warehouses and the C13 canopies are drawn in detail by world/hamasen-far-landmarks.
+  if (FAR_LANDMARK_OSM_IDS.has(building.osmId)) continue;
   const outline = building.polygon as Point2[];
   const ground = outline.map(([x, z]) => heightAt(x, z)).filter(y => y !== null);
   if (!ground.length) continue;
@@ -272,12 +276,28 @@ function addRailYard(group: T.Group, context: Context, heightAt: HeightAt) {
  const ballastWest = new T.Color('#88867b'), ballastEast = new T.Color('#958d79'), ballastMix = new T.Color();
  const timber = new T.Color('#6b5a48'), concrete = new T.Color('#8b8a82');
  const iron = new T.Color('#4a4e52'), bufferBeam = new T.Color('#c44d3c');
+ const railSeat = new T.Color(RAIL_SEAT_TINT);
+ const districtBed = new Map<string, Trackbed>();
+ for (const rail of context.hamasen?.rails ?? []) {
+  const bed = trackbedOf(rail);
+  // A paved crossing or platform section is local; only the running-line surface carries past the seam.
+  if (bed && bed !== 'paved' && !districtBed.has(rail.kind)) districtBed.set(rail.kind, bed);
+ }
 
  for (const line of survey.rails) {
   const points = line.points as Point2[];
-  strip(ballast, points, line.kind === 'light_rail' ? 2.05 : 1.9, heightAt, 0.013, 0, ballastCols, x =>
-   ballastMix.copy(ballastWest).lerp(ballastEast, T.MathUtils.smoothstep(x, 996, 1020)));
   const gauge = line.kind === 'light_rail' ? 0.7175 : 0.5335;
+  // The backdrop continues the trackbed the district draws west of x = 994 (hamasen-art), in the same tint,
+  // so the seam does not show. A line without its own value follows the district's lines of the same kind.
+  const bed = trackbedOf(line) ?? districtBed.get(line.kind);
+  if (!bed || bed === 'ballast') {
+   strip(ballast, points, line.kind === 'light_rail' ? 2.05 : 1.9, heightAt, 0.013, 0, ballastCols, x =>
+    ballastMix.copy(ballastWest).lerp(ballastEast, T.MathUtils.smoothstep(x, 996, 1020)));
+  } else {
+   const tint = new T.Color(TRACKBED_TINT[bed]);
+   strip(ballast, points, TRACKBED_WIDTH, heightAt, 0.013, 0, ballastCols, () => tint);
+   if (bed === 'grass') for (const side of [-1, 1]) strip(ballast, points, 0.36, heightAt, 0.021, side * gauge, ballastCols, () => railSeat);
+  }
   for (const side of [-1, 1]) strip(rails, points, 0.1, heightAt, 0.04, side * gauge);
   if (line.kind === 'disused' || line.kind === 'rail') {
    addSleepersAlong(sleepers, sleeperCols, points, heightAt, 2.5, 0.024, line.kind === 'rail' ? concrete : timber, MAX_SLEEPER_X);
@@ -343,12 +363,16 @@ function addRailYard(group: T.Group, context: Context, heightAt: HeightAt) {
  }
 }
 
+/** Ground the backdrop is drawn on: the terrain inside its grid, the surveyed strip east of it. */
+export const backdropGround = (terrain: Terrain): HeightAt =>
+ (x, z) => x <= origin[0] ? terrain.surfaceAt(x, z)?.height ?? null : surveyedHeight(x, z);
+
 export function hamasenRailDetails(context: Context, terrain: Terrain): T.Group {
  const group = new T.Group();
  group.name = 'Hamasen railway · surveyed backdrop';
  group.userData.visualOnly = true;
  group.userData.terrainSeated = true;
- const ground: HeightAt = (x, z) => x <= origin[0] ? terrain.surfaceAt(x, z)?.height ?? null : surveyedHeight(x, z);
+ const ground = backdropGround(terrain);
  addSurveyLand(group, terrain);
  addSkyline(group, ground);
  addRailYard(group, context, ground);
