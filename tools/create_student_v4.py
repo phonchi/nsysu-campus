@@ -7,11 +7,11 @@ shoes, hair, backpack ...) is built from primitives around the joints of the Qua
 "Animated Men/Women" skeleton (CC0), voxel-remeshed into one soft surface per part, UV-mapped onto
 a painted swatch atlas (one material per character; the head front gets a painted anime face tile),
 joined, and bound to that skeleton with automatic weights. Clips come from the pack through
-create_characters_v3.build_clips (Idle, Walk, Run, Jump, Wave, Talk, Sit), so every v4 character
-shares v3's animation set. Proportion ~5.7 heads, 1.55 m, facing -Y in Blender (= glTF +Z).
+create_characters_v3.build_clips. After export, create_ground_poses.ts fits SitGround and Lie
+to each dressed character. Proportion ~5.7 heads, 1.55 m, facing -Y in Blender (= glTF +Z).
 """
 from pathlib import Path
-import json, math, sys
+import json, math, subprocess, sys
 import bpy
 import numpy as np
 from mathutils import Vector
@@ -357,7 +357,13 @@ def build(cid, spec, preview=False, clip_preview=False, export=True):
     print('BUILT', cid, 'tris', tris, flush=True)
     if preview: render_preview(arm, body, cid)
     if clip_preview: render_clip_preview(arm, body, cid)
-    if export: v3.export(arm, body, cid)
+    if export:
+        v3.export(arm, body, cid)
+        # The ground loops fit the final skinned outfit and the independently rigged shoes.
+        cmd = [str(ROOT / 'node_modules/.bin/tsx'), str(ROOT / 'tools/create_ground_poses.ts')]
+        if spec['bottom'] == 'skirt':
+            cmd.append('--skirt')
+        subprocess.run([*cmd, str(v3.OUT / f'{cid}.glb')], cwd=ROOT, check=True)
     return dict(id=cid, label=spec['label'], tris=tris, body=spec['body'])
 
 def render_preview(arm, body, cid):

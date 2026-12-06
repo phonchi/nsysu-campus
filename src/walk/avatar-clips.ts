@@ -1,4 +1,4 @@
-export type AvatarState = 'idle' | 'walk' | 'run' | 'jump' | 'fall' | 'land' | 'wave' | 'bow' | 'thumbsUp' | 'clap' | 'talk' | 'ride' | 'sit' | 'swim' | 'tread' | 'paddleStand' | 'paddleSit';
+export type AvatarState = 'idle' | 'walk' | 'run' | 'jump' | 'fall' | 'land' | 'wave' | 'bow' | 'thumbsUp' | 'clap' | 'talk' | 'ride' | 'sit' | 'sitGround' | 'lie' | 'swim' | 'tread' | 'paddleStand' | 'paddleSit';
 
 /** Clip names tried per state, first match wins (our Blender rigs and the CC0 packs differ). */
 export const CLIPS: Record<AvatarState, string[]> = {
@@ -13,6 +13,8 @@ export const CLIPS: Record<AvatarState, string[]> = {
   talk: ['Talk', 'Talking', 'Idle'],
   ride: ['Ride'],
   sit: ['Sit','Sit_Idle','Sitting'],
+  // v20 lasting poses on the ground. A model without them shows Idle (see Avatar.play).
+  sitGround: ['SitGround'], lie: ['Lie'],
   swim:['Swim'],tread:['Tread'],paddleStand:['PaddleStand'],paddleSit:['PaddleSit'],
 };
 export const ONE_SHOT: AvatarState[] = ['jump', 'land', 'wave', 'bow', 'thumbsUp', 'clap'];

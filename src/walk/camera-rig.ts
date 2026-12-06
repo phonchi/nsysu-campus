@@ -53,7 +53,60 @@ export interface RigFrame {
  * narrows (yt-opt batch 1). 0 for landscape. */
 export function portraitFovBoost(aspect: number): number { return MathUtils.clamp((.75 - aspect) / .3, 0, 1) * 14; }
 
+/** v20 坐在地上／躺下: where the eye and the follow pivot are while the pose lasts. `…Back` is metres behind the
+ * root along the character's heading (negative = in front). `pitch` is where the first-person view settles on
+ * entering (lying: the sky); `pitchMax` lets it look further up than the standing limit. */
+export interface GroundView {
+  eyeHeight:number; pivotHeight:number; eyeBack:number; pivotBack:number; heading:number; pitch?:number; pitchMax?:number;
+  /** World position of the character's eyes this frame (the Head bone). When it answers, first person follows it
+   * and `eyeHeight`/`eyeBack` are not used: the bodies differ and the head moves with the breathing. */
+  eye?():Vector3|undefined;
+}
+
 export class CameraRig {
+  private ground?:GroundView;
+  /** Eased difference from the standing view, so sitting down, lying down and getting up never jump. */
+  private groundDelta={eye:0,pivot:0,eyeX:0,eyeZ:0,pivotX:0,pivotZ:0};
+  private groundActive=false;
+  private pitchGoal?:number;
+  private pitchBefore=0;
+  get groundView(){return this.ground;}
+  /** Take or leave a ground pose's view. The first-person pitch eases to the pose's own (and back on leaving)
+   * until the player turns the view; yaw is never touched. */
+  setGroundView(view?:GroundView){
+    const old=this.ground;
+    if(view){
+      if(!old)this.pitchBefore=this.pitch;
+      this.ground=view;this.groundActive=true;
+      if(this.firstPerson)this.pitchGoal=view.pitch??(old?.pitch!==undefined?Math.min(this.pitchBefore,PITCH_MAX):this.pitchGoal);
+    } else if(old){
+      this.ground=undefined;
+      // Up from looking at the sky: back to the view held before. A view already within the standing range stays.
+      this.pitchGoal=this.pitch>PITCH_MAX?Math.min(this.pitchBefore,PITCH_MAX):undefined;
+    }
+  }
+  private get pitchMax(){return this.firstPerson&&this.ground?.pitchMax!==undefined?this.ground.pitchMax:PITCH_MAX;}
+  private easeGround(dt:number,foot:Vector3){
+    if(!this.groundActive)return;
+    const v=this.ground,d=this.groundDelta,k=damp(6,dt),bx=v?Math.sin(v.heading):0,bz=v?Math.cos(v.heading):0;
+    const target=v?{eye:v.eyeHeight-EYE,pivot:v.pivotHeight-PIVOT,eyeX:bx*v.eyeBack,eyeZ:bz*v.eyeBack,pivotX:bx*v.pivotBack,pivotZ:bz*v.pivotBack}:{eye:0,pivot:0,eyeX:0,eyeZ:0,pivotX:0,pivotZ:0};
+    // The real head of this frame. While the clip blends in it is still on its way down, and the easing below
+    // smooths that; once settled the 1 mm snap makes the camera sit exactly on the eyes, breathing included.
+    const eye=v?.eye?.();
+    if(eye){target.eye=eye.y-foot.y-EYE;target.eyeX=eye.x-foot.x;target.eyeZ=eye.z-foot.z;}
+    let rest=!v;
+    for(const key of Object.keys(d) as (keyof typeof d)[]){d[key]+=(target[key]-d[key])*k;if(Math.abs(target[key]-d[key])<1e-3)d[key]=target[key];else rest=false;}
+    if(rest)this.groundActive=false; // standing again: exactly the standing view
+  }
+  private easePitch(dt:number){
+    if(this.pitchGoal!==undefined){
+      this.pitch+=(this.pitchGoal-this.pitch)*damp(5,dt);
+      if(Math.abs(this.pitchGoal-this.pitch)<.004){this.pitch=this.pitchGoal;this.pitchGoal=undefined;}
+    } else if(this.pitch>this.pitchMax){
+      // The wider lying range ended (stood up, or left first person): come back under the standing limit.
+      this.pitch+=(this.pitchMax-this.pitch)*damp(8,dt);if(this.pitch-this.pitchMax<.004)this.pitch=this.pitchMax;
+    }
+  }
   seated = false;
   private seatedHeading?:number;
   setSeated(seated:boolean,heading?:number){
@@ -62,8 +115,8 @@ export class CameraRig {
   }
   /** Pose-derived eye/pivot; the physical foot never receives a second height offset. */
   poseView?:SeatView;
-  private get pivotHeight(){return this.seated&&this.poseView?this.poseView.pivotHeight:PIVOT;}
-  private get eyeHeight(){return this.seated&&this.poseView?this.poseView.eyeHeight:EYE;}
+  private get pivotHeight(){return (this.seated&&this.poseView?this.poseView.pivotHeight:PIVOT)+this.groundDelta.pivot;}
+  private get eyeHeight(){return (this.seated&&this.poseView?this.poseView.eyeHeight:EYE)+this.groundDelta.eye;}
   yaw = -Math.PI / 2;
   pitch = -.18;
   /** Arm length the player asked for (wheel / pinch). */
@@ -73,7 +126,7 @@ export class CameraRig {
   get mode(){return this._mode;}
   get firstPerson(){return this._mode==='firstPerson';}
   setMode(mode:CameraMode){
-    try { this.storage?.setItem(CAMERA_MODE_KEY,mode);if(mode==='firstPerson'&&this._mode!==mode)this.pitch=-Math.PI/60;this._mode=mode; }
+    try { this.storage?.setItem(CAMERA_MODE_KEY,mode);if(mode==='firstPerson'&&this._mode!==mode){this.pitch=-Math.PI/60;this.pitchGoal=this.ground?.pitch;}this._mode=mode; }
     catch { this._mode='follow'; }
     return this._mode;
   }
@@ -121,8 +174,9 @@ export class CameraRig {
     if (this.locked || (!dx && !dy)) return;
     this.protect();
     this.seatedHeading=undefined; // A deliberate camera drag takes over after sitting down.
+    this.pitchGoal=undefined;
     this.yaw = wrap(this.yaw - dx * .004);
-    this.pitch = MathUtils.clamp(this.pitch - dy * .003, PITCH_MIN, PITCH_MAX);
+    this.pitch = MathUtils.clamp(this.pitch - dy * .003, PITCH_MIN, Math.max(this.pitchMax, Math.min(this.pitch, 1.5)));
   }
 
   zoom(delta: number) {
@@ -143,6 +197,9 @@ export class CameraRig {
   update(dt: number, f: RigFrame) {
     const cam = this.camera;
     if(this.seated&&this.poseView)f={...f,foot:f.foot.clone().add(new Vector3(this.poseView.offsetX,0,this.poseView.offsetZ))};
+    this.easeGround(dt,f.foot);this.easePitch(dt);
+    const g=this.groundDelta;
+    if(this.groundActive)f={...f,foot:f.foot.clone().add(new Vector3(g.pivotX,0,g.pivotZ))};
     if (!this.placed) this.snap(f.foot);
     const kx = damp(PIVOT_HORIZONTAL_RATE, dt), ky = damp(7, dt);
     // Follow the foot's motion during this frame. With steady movement the lag
@@ -183,7 +240,8 @@ export class CameraRig {
     this.fov += (targetFov - this.fov) * damp(4, dt);
     if (Math.abs(cam.fov - this.fov) > .01) { cam.fov = this.fov; cam.updateProjectionMatrix(); }
     if (this.firstPerson) {
-      cam.position.set(f.foot.x, this.pivot.y - this.pivotHeight + this.eyeHeight, f.foot.z);
+      // The eye follows the head: on the ground it is not above the footpoint (lying: behind it).
+      cam.position.set(f.foot.x + g.eyeX - g.pivotX, this.pivot.y - this.pivotHeight + this.eyeHeight, f.foot.z + g.eyeZ - g.pivotZ);
       const delta = this.want.copy(cam.position).sub(this.anchor), length = delta.length();
       if (length > 1e-5) {
         const free = Math.max(0, this.sweep(this.anchor, cam.position, .16) - .01);

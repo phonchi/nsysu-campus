@@ -5,6 +5,7 @@ import { ChairPose, type Seat } from '../world/seats';
 import { RideRig, soleSide, type RideDiagnostics } from './ride-rig';
 
 import { resolveAvatarClips, ONE_SHOT, type AvatarState } from './avatar-clips';
+import { isGroundPose, type GroundPoseId } from './ground-pose';
 export type { AvatarState } from './avatar-clips';
 
 const damp = (k: number, dt: number) => 1 - Math.exp(-k * dt);
@@ -64,10 +65,33 @@ export class Avatar {
   private seat?:Seat;
   get seatView(){return this.chair?.view;}
   get seatDiagnostics(){return this.chair?.diagnostics;}
+  /** v20 隨地坐下、躺下: a lasting pose on the ground, apart from `seated` (a bench or chair). The root stays
+   * at the footpoint; the clip itself lowers the body. A model without the clip shows Idle. */
+  groundPose?:GroundPoseId;
+  /** Midpoint of the eyes in the Head bone's own coordinates (HEAD_EYE_OFFSET of the body shown). */
+  eyeOffset?:T.Vector3;
+  private head?:T.Object3D;
+  /** World position of the eyes in the pose of this frame (after `update`); undefined for a figure without a Head bone. */
+  eyePoint(out=new T.Vector3()):T.Vector3|undefined {
+    if(!this.head||!this.eyeOffset)return undefined;
+    this.head.updateWorldMatrix(true,false);
+    return this.head.localToWorld(out.copy(this.eyeOffset));
+  }
+  /** Seconds left of the blend out of a ground pose: ground-foot IK would pin a half-lying leg into a squat. */
+  private poseBlend=0;
+  setGroundPose(pose?:GroundPoseId):boolean {
+    if(pose===this.groundPose)return true;
+    if(pose&&(this.seated||this.riding||this.externalPose))return false;
+    this.groundPose=pose;this.oneShotLeft=0;
+    if(pose){this.state=pose;this.play(pose,.3);}
+    else {this.poseBlend=.35;this.state='idle';this.play('idle',.3);}
+    return true;
+  }
   /** Both shipped student rigs have Sit. State is paired and never changes the physics footpoint. */
   setSeated(value:boolean,heading?:number,seat?:Seat) {
     if(value===this.seated)return;
     this.chair?.release();this.seat=value?seat:undefined;
+    if(value)this.groundPose=undefined;
     this.seated=value;
     this.seatedHeading=value?heading:undefined;
     this.oneShotLeft=0;
@@ -78,7 +102,7 @@ export class Avatar {
   /** Replace the model; animations are optional (a static fallback figure still turns and bobs). */
   setModel(model: T.Object3D, clips: T.AnimationClip[] = []) {
     this.disposeModel();this.helmSeatOffset=undefined;
-    this.root.add(model); this.model = model;this.chair=new ChairPose(model,this.root);
+    this.root.add(model); this.model = model;this.chair=new ChairPose(model,this.root);this.head=model.getObjectByName('Head');
     model.traverse(o => {
       if (o instanceof T.Mesh) {
         o.castShadow = true;
@@ -123,7 +147,7 @@ export class Avatar {
   face(angle: number) { this.facing = angle; this.root.rotation.y = angle; }
 
   /** Play a gesture (wave/talk) until movement resumes. */
-  gesture(state: GestureId | 'talk') { if(!this.seated&&!this.riding){if(this.state===state){this.current?.stop();this.current=undefined;}this.setState(state);} }
+  gesture(state: GestureId | 'talk') { if(!this.seated&&!this.riding){this.groundPose=undefined;if(this.state===state){this.current?.stop();this.current=undefined;}this.setState(state);} }
   cancelGesture(){if(['wave','bow','thumbsUp','clap'].includes(this.state)){this.oneShotLeft=0;this.setState('idle');}}
 
   setOpacity(alpha: number) {
@@ -154,7 +178,7 @@ export class Avatar {
       // Water/craft/equipment take over from the bike: that ride has ended, and its exit
       // (current=undefined below) must not later orphan the swim clip at full weight.
       if(this.wasRiding){this.rideRig?.reset();this.wasRiding=false;}
-      this.wasExternal=true;
+      this.wasExternal=true;this.groundPose=undefined;
       const pose=this.externalPose;this.root.position.fromArray(pose.position);this.visualY=pose.position[1];this.facing=pose.heading;this.root.rotation.set(0,pose.heading,0);this.root.scale.set(1,1,1);
       if(this.vehicle)this.vehicle.visible=pose.clip==='Ride';
       if(pose.clip==='Ride'&&this.rideRig){this.state='ride';this.mixer?.stopAllAction();this.current=undefined;this.rideRig.apply(new T.Vector3(...pose.position),{front:pose.position[1],rear:pose.position[1]});}
@@ -205,6 +229,7 @@ export class Avatar {
     if(f.intendedSpeed>.05)this.cancelGesture();
     if(this.riding&&!this.rideReady)this.riding=false;
     if(this.riding){
+      this.groundPose=undefined;
       if(!this.wasRiding){this.mixer?.stopAllAction();this.current=undefined;this.rideRig?.reset();this.oneShotLeft=0;}
       this.state='ride';this.root.scale.set(1,1,1);
       let contacts=f.rideContacts;
@@ -215,6 +240,13 @@ export class Avatar {
     if(this.wasRiding){this.rideRig?.reset();this.wasRiding=false;this.current=undefined;this.root.rotation.x=0;}
     if(this.vehicle)this.vehicle.visible=false;
     if(this.model)this.model.position.y=0;
+    // A ground pose is authored whole: no locomotion state machine and no ground-foot IK while it lasts.
+    // Leaving the ground (a jump, a ledge) ends it here even if the runtime has not yet said so.
+    if(this.groundPose&&(f.jumped||(!f.onGround&&f.airborneFor>.15)))this.setGroundPose(undefined);
+    if(this.groundPose){
+      if(this.state!==this.groundPose||!this.current){this.state=this.groundPose;this.play(this.groundPose,.3);}
+      this.root.scale.set(1,1,1);this.squash=0;this.mixer?.update(dt);this.wasGround=f.onGround;return;
+    }
     if (f.jumped) this.setState('jump');
     else if (!f.onGround && f.airborneFor > .15 && this.state !== 'jump') this.setState('fall');
     else if (f.onGround && !this.wasGround && f.airborneFor === 0 && (this.state === 'fall' || this.state === 'jump')) {
@@ -237,7 +269,8 @@ export class Avatar {
     if (walk) walk.timeScale = T.MathUtils.clamp(this.animSpeed / 3.6, .7, 1.5);
     if (run) run.timeScale = T.MathUtils.clamp(this.animSpeed / f.runSpeed, .8, 1.3);
     this.mixer?.update(dt);
-    if(f.onGround&&f.supportAt)this.rideRig?.groundFeet(f.supportAt,f.foot.y,!moving,dt);
+    if(this.poseBlend>0)this.poseBlend-=dt;
+    else if(f.onGround&&f.supportAt)this.rideRig?.groundFeet(f.supportAt,f.foot.y,!moving,dt);
   }
 
   /** Attach the bike (shown only while riding); wheels named /wheel/i spin with speed. */
@@ -269,7 +302,7 @@ export class Avatar {
   }
 
   private play(state: AvatarState, fade: number) {
-    const action = this.actions.get(state) ?? (ONE_SHOT.includes(state) || state === 'talk' ? this.actions.get('idle') : undefined);
+    const action = this.actions.get(state) ?? (ONE_SHOT.includes(state) || state === 'talk' || isGroundPose(state) ? this.actions.get('idle') : undefined);
     this.oneShotLeft = ONE_SHOT.includes(state) ? action?.getClip().duration ?? 1.2 : 0;
     if (!action || action === this.current) return;
     action.reset().setEffectiveWeight(1).play();
@@ -292,7 +325,7 @@ export class Avatar {
       }
     });
     for (const c of [...this.root.children]) if (c !== this.vehicle) this.root.remove(c);
-    this.model = undefined;
+    this.model = undefined;this.head=undefined;
   }
 
   dispose() { this.disposeModel(); for (const m of this.vehicleMaterials) m.dispose(); this.vehicleMaterials = []; }

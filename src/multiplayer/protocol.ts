@@ -127,7 +127,9 @@ export async function roomCode(invite: Invite): Promise<string> {
 }
 
 const animations = new Set(['idle', 'walk', 'run', 'jump', 'fall', 'land', 'wave', 'bow', 'thumbsUp',
-  'clap', 'talk', 'ride', 'sit', 'swim', 'tread', 'paddleStand', 'paddleSit']);
+  'clap', 'talk', 'ride', 'sit', 'swim', 'tread', 'paddleStand', 'paddleSit',
+  // v20 lasting poses. A relay or tab from before reads them as 'idle'; the version stays.
+  'sitGround', 'lie']);
 const modes = new Set(['walk', 'bike', 'swim', 'sup', 'kayak', 'sail', 'watercraft', 'exercise', 'rescue']);
 function profile(v: unknown): Profile | null {
   if (!isRecord(v)) return null;

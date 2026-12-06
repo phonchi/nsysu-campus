@@ -28,6 +28,9 @@ export const M3_STAGES: ReplayStage[] = [
   { name: 'ride campus-bus', epoch: 8, carrier: 'bus', destination: 'admin-up' },
   { name: 'alight blocked', epoch: 8, carrier: 'bus', destination: 'admin-up', blocked: true },
   { name: 'alight admin-up', epoch: 9, pose: outdoors([-56.46, -0.14, 147.84]) },
+  // v20: the lasting ground poses (old relays read them as idle, so the m3 check proves a v20 relay).
+  { name: 'sit on the ground admin-up', epoch: 9, pose: outdoors([-56.46, -0.14, 147.84], 'sitGround') },
+  { name: 'lie on the ground admin-up', epoch: 9, pose: outdoors([-56.46, -0.14, 147.84], 'lie') },
   { name: 'approach SC-lift-1', epoch: 10, cut: true, pose: liftLanding('SC-1F', 0.08) },
   { name: 'ride SC-lift-1', epoch: 11, carrier: 'lift', destination: 'SC-2F' },
   { name: 'leave lift on SC-2F', epoch: 12, pose: liftLanding('SC-2F', 3.78) },

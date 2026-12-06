@@ -4,6 +4,7 @@ import {inside as insideWater} from './v12-geometry';
 import {V12Runtime} from './v12-runtime';
 import {prepareV12Terrain,buildV12Surfaces} from '../world/v12-surfaces';
 import { GestureMenu } from './gestures';
+import { GroundPoses, GROUND_POSE_SHAPE, HEAD_EYE_OFFSET, groundPoseSpace, isGroundPose } from './ground-pose';
 import { searchDestinations, isRestroomSearch } from './search';
 import { LiftPassenger, insideLift, liftDoorOccupied, liftObstacles, syncLift } from './lift-world';
 import type { WorldLift } from '../walk-world';
@@ -477,13 +478,14 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   };
   let loading = '';
   const loadCharacter = () => {
-    const key = modelFor(look().body), palette = look().palette, token = `${key}:${palette}`;
+    const body = look().body, key = modelFor(body), palette = look().palette, token = `${key}:${palette}`;
     loading = token;
     return gltf.loadAsync(asset(`models/characters/${key}.glb`)).then(g => {
       if (!alive || loading !== token) { disposeObject(g.scene); return; }
       // glTF characters face +Z; the avatar's facing math assumes -Z.
       g.scene.rotation.y = Math.PI;
       toonify(g.scene); recolor(g.scene, PALETTES[look().body][palette].look, true); addOutlines(g.scene, 'character');
+      avatar.eyeOffset = new T.Vector3(...HEAD_EYE_OFFSET[body]); // first person on the ground follows this body's eyes
       avatar.setModel(g.scene, g.animations);
     }).catch(() => say('角色模型載入失敗，改用簡易人物。', 3000));
   };
@@ -677,7 +679,22 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     const target=e.target as HTMLElement,id=target.closest<HTMLElement>('[data-stop]')?.dataset.stop;
     if(id)selectLiftFloor(id);else if(target.closest('[data-lift-hold]'))cabinLift()?.runtime.holdOpen();
   });
+  // v20 隨地坐下、躺下: a lasting pose from the gesture menu (5, 6). `tick()` in the frame ends it when anything
+  // else takes the player (walk, route, bike, lift, bus, water, bench, activity, teleport).
+  const groundEye=new T.Vector3();
+  const groundPoses=new GroundPoses({
+    context:()=>({walking:walking&&!overview,onGround:physics.onGround||physics.airborneFor<=.15,ownsMotion:!!v12?.ownsMotion||!!v12?.locked||!!v12?.hideAvatar,riding:bike.riding,
+      carried:passenger.carried||!!cabinLift(),seated:avatar.seated||eventPose.requested||eventPose.sitting,activity:!!rhythm||!!quiz?.open,
+      // Photo mode moves its own camera with the same keys: the pose stays for the picture.
+      moving:!photo.active&&(input.stick.lengthSq()>.01||['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].some(k=>input.keys.has(k))),
+      routing:autoPath.length>0||!!pendingDestination,position:physics.position,heading:avatar.heading}),
+    space:(id,foot,heading)=>groundPoseSpace(GROUND_POSE_SHAPE[id],foot,heading,{sweep:(a,b,r)=>physics.sweep(a,b,r),supportAt:(x,z,y)=>physics.supportAt(x,z,y),fieldClear:(a,b,r)=>obstacleField.clear(a,b,r)}),
+    apply:id=>{avatar.setGroundPose(id);rig.setGroundView(id?{...GROUND_POSE_SHAPE[id],heading:avatar.heading,eye:()=>avatar.eyePoint(groundEye)}:undefined);},
+    say,
+  });
   const gestures=new GestureMenu(host,id=>{
+    if(isGroundPose(id)){groundPoses.choose(id);return;}
+    groundPoses.stand();
     avatar.gesture(id);
     party?.gesture(id);
     npcs?.reactToGesture(id,physics.position,avatar.heading,target=>{
@@ -744,11 +761,11 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   function executeInteraction(shown: Candidate) {
     if (director?.blocking) return;
     const current=revalidateInteraction(interactionCandidates(),shown);
-    if (current) { selectedInteraction=current.id; current.run(); }
+    if (current) { selectedInteraction=current.id; groundPoses.stand(); current.run(); }
     else say('這個項目已不在互動範圍或狀態已改變，請重新選擇。',2500);
   }
   function interact(eventTimestamp?:number) {
-    if(v12?.key('e'))return;
+    if(v12?.key('e')){groundPoses.stand();return;} // a bus call, a water entry: an interaction like any other
     routeEventE(!!rhythm,()=>clapRhythm(eventTimestamp),interactNormally);
   }
   function interactNormally() {
@@ -932,7 +949,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   function toggleBike() {
     if(v12?.ownsMotion||v12?.fitness.portal||eateries?.active)return;
     if (!bike.riding && !avatar.rideReady) { say('腳踏車與人物姿勢仍在準備，請稍候。', 2500); return; }
-    bike.toggle(physics.position);
+    groundPoses.stand();bike.toggle(physics.position);
     if(bike.riding && (eventPose.requested || rhythm))cancelCampusActivity();
   }
   scene.add(bike.standGroup);
@@ -1013,7 +1030,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       if (/^[1-4]$/.test(k)) { const row=numberedInteractions(shownInteractions,selectedInteraction)[Number(k)-1]; if(row)executeInteraction(row); }
     },
     interactionListOpen: () => shownInteractions.length > 1,
-    moveStarted() { avatar.cancelGesture();movementRequested=true;eventPose.update(true,false);if(rhythm)cancelCampusActivity();if (!walking || overview) chooseMode(false); clearAuto(true); },
+    moveStarted() { avatar.cancelGesture();groundPoses.stand();movementRequested=true;eventPose.update(true,false);if(rhythm)cancelCampusActivity();if (!walking || overview) chooseMode(false); clearAuto(true); },
     look(dx, dy) { if(v12?.locked||passenger.carried||gestures.open)return; if (photo.active) photo.look(dx, dy); else rig.rotate(dx, dy); },
     zoom(d) { if(v12?.locked||passenger.carried||gestures.open)return; if (photo.active) photo.zoom(d); else rig.zoom(d); },
     canLook: () => !overview && !v12?.locked && !passenger.carried && !gestures.open,
@@ -1079,7 +1096,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       case 'door': interact(); break;
       case 'sky': cycleSky(); break;
       case 'sound': void sound.toggle().then(soundLabel); break;
-      case 'jump': avatar.cancelGesture();gestures.close();clearAuto(true); input.jump = true; break;
+      case 'jump': avatar.cancelGesture();groundPoses.stand();gestures.close();clearAuto(true); input.jump = true; break;
       case 'reset': if (menuOpen()) setMenu(false); resetToSpawn(); break;
       case 'menu': setMenu(!menuOpen(), 'play'); break;
       case 'help': toggleHelp(); break;
@@ -2258,6 +2275,9 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     encounters?.update(dt, encounterWorld(), pausedEvents || !!campusEvents?.activity || eventQueue.busy);
     animateEncounter(dt, time, pausedEvents);
     if (!notebook?.open && !menuOpen() && !director?.blocking) quests?.update(questWorld());
+    // The avatar ends a pose by itself when it leaves the ground; keep the camera and the menu's toggle in step.
+    if(groundPoses.current&&avatar.groundPose!==groundPoses.current)groundPoses.stand();
+    groundPoses.tick();
     if (walking && !overview && !recoveryFailed && !carried && !passenger.carried && !extraFoot && !v12?.ownsMotion) {
       const speedScale = gestures.open || photo.active || notebook?.open || menuOpen() ? 1 : steer(time, dt);
       // Dialogue and chapter cards hold the player; Space advances like E.
@@ -2266,7 +2286,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       if (director?.blocking && autoPath.length) clearAuto();
       if (walkResumes({ wasBlocking, blocking: !!director?.blocking, follow: autoFollow, walking: autoPath.length > 0 })) followQuest();
       wasBlocking = !!director?.blocking;
-      const jump = input.takeJump() && !bike.riding; if (jump) {movementRequested=true;clearAuto(true);}
+      const jump = input.takeJump() && !bike.riding; if (jump) {movementRequested=true;clearAuto(true);groundPoses.stand();}
       const wasGround = physics.onGround;
       bike.update(physics.position);
       if (bike.riding && !avatar.rideReady) { bike.riding = false; say('腳踏車與人物姿勢仍在準備，請稍候。', 2500); }
@@ -2433,6 +2453,8 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     get bus(){const b=v12?.bus;return b&&{phase:b.phase,stop:b.stop?.id,route:b.route?.id,position:b.position.toArray(),visible:b.visible,progress:b.rideProgress,notice:b.notice,destinations:b.phase==='onboard'?b.destinations().map(d=>({name:d.name,route:d.routeId,via:d.via})):[]};},
     get mode() { return { overview, cameraMode:rig.mode, firstPerson: rig.firstPerson, walking, running: input.running, locked: rig.locked, tier }; },
     get heading() { return rig.yaw; },
+    get groundPose() { return { current: groundPoses.current, avatar: avatar.state, view: rig.groundView }; },
+    qaGroundPose: (id: 'sitGround' | 'lie') => QA ? groundPoses.choose(id) : undefined,
     get onGround() { return physics.onGround; },
     get animState() { return avatar.state; },
     get avatarY() { return avatar.root.position.y; },

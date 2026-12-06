@@ -28,7 +28,7 @@ interface PartyOptions {
 }
 const walkingStates: Record<string,string> = {
   idle: '停留中', walk: '步行中', run: '跑步中', jump: '跳躍中', fall: '落下中', land: '落地',
-  sit: '坐著', talk: '對話中', wave: '揮手', bow: '鞠躬', thumbsUp: '比讚', clap: '拍手',
+  sit: '坐著', sitGround: '坐在地上', lie: '躺著', talk: '對話中', wave: '揮手', bow: '鞠躬', thumbsUp: '比讚', clap: '拍手',
 };
 const activity: Record<string,string> = {
   bike: '騎車中', swim: '水域中', rescue: '回岸中', sup: '水域中', kayak: '水域中',
@@ -45,6 +45,8 @@ function status(m: RemoteMember) {
   if (s.space !== 'campus') return '室內活動中';
   return walkingStates[s.anim] ?? '活動中';
 }
+/** The roster and name-tag words for a member (exported for tests). */
+export { status as partyMemberStatus };
 function teamColor(p: Profile) { return PALETTES[p.body][p.palette].look.top ?? '#2c7f91'; }
 
 export async function prepareParty(options: PartyOptions, launch: PartyLaunch, profile: Profile) {
