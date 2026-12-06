@@ -117,7 +117,9 @@ it('uses 教室 for unnamed SC rooms while preserving unique destination and doo
  for(const d of destinations){expect(d.label).toBe('教室');expect(d.displayName).toBeUndefined();}
  for(const d of world.doors.filter(d=>d.buildingId==='SC'))expect(d.label).not.toMatch(/未編號|候選|圖面未標|undefined/);
  for(const code of ['SC2001','SC2002-4','SC2004','SC4010','SC4009'])expect(world.destinations.filter(d=>d.label===code).length).toBe(1);
- const shop=world.destinations.find(d=>d.roomId==='SC-B1-region-009')!;expect(shop.label).toBe('翠理商行（理百）');expect(shop.aliases).toContain('福利社');
+ const shop=world.destinations.find(d=>d.roomId==='SC-B1-region-039')!;expect(shop.label).toBe('翠理商行（理百）');expect(shop.aliases).toContain('福利社');
+ // The shop door says the shop, not the 「教室」 fallback for unnumbered rooms (user report v21).
+ expect(world.doors.filter(d=>d.buildingId==='SC'&&d.label.includes('翠理商行')).length).toBeGreaterThan(0);
 });
 it('v12 split rooms: eight sub-rooms replace SC2005, SC2003 and SC1011, each with one destination and a centred 1.0 m door',()=>{
  const children:Record<string,string[]>={SC2005:['SC2005-1','SC2005-2'],SC2003:['SC2003-1','SC2003-2','SC2003-3'],SC1011:['SC1011-1','SC1011-2','SC1011-3']};
@@ -179,8 +181,8 @@ it('keeps the local extension roof solid and all three translated office doors',
  expect(layouts.find(l=>l.code==='SC2001')!.seats).toBe(76);
 });
 
-it('furnishes the B1 campus shop (翠理商行, 示意) beside the central stair with coolers, gondolas and a till',()=>{
- const shop=layouts.find(l=>l.roomId==='SC-B1-region-009')!;
+it('furnishes the B1 campus shop (翠理商行, 示意) at the foot of the west stair with coolers, gondolas and a till',()=>{
+ const shop=layouts.find(l=>l.roomId==='SC-B1-region-039')!;
  expect(shop.use).toBe('campus-shop');
  const count=(kind:string)=>shop.items.filter(i=>i.kind===kind).length;
  expect(count('fridge')).toBeGreaterThanOrEqual(3);expect(count('shop-shelf')).toBeGreaterThanOrEqual(3);expect(count('counter')).toBe(1);

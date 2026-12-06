@@ -83,14 +83,17 @@ async function appendPoses(file: string, skirt: boolean) {
     const input = accessor('SCALAR', times, 1);
     const keyed = new Map<Bone, { translation: number[], rotation: number[], scale: number[] }>();
     for (const b of bones.values()) keyed.set(b, { translation: [], rotation: [], scale: [] });
-    let pelvisHeight = 0, waistAngle = 0, chestPitch = seated ? -29 : -94;
-    for (const t of times) {
+    let pelvisHeight = 0, waistAngle = 0, chestPitch = seated ? 12 : -94;
+    // Settle the dressed pelvis after folding the thighs. A trial at t=0
+    // measures the trouser seat before writing the nine animation samples.
+    let seatLift: number | undefined;
+    for (const t of seated ? [0, ...times] : times) {
       for (const [b, base] of rest) { b.position.copy(base.p); b.quaternion.copy(base.q); b.scale.copy(base.s); }
       const breath = (1 - Math.cos(t * Math.PI / 2)) / 2;
       // The skirt follows Hips. Tip its hem along the thighs and let the lower
       // back open independently. The body root remains above the player's feet.
       turn(body, pitch(-78));
-      const hipPitch = skirt ? -93 : -86;
+      const hipPitch = seated && !skirt ? -32 : skirt ? -93 : -86;
       turn(hips, pitch(hipPitch + 78));
       place(body, world(body).sub(world(hips)));
       const abdomen = bone('Abdomen'), torso = bone('Torso');
@@ -111,9 +114,9 @@ async function appendPoses(file: string, skirt: boolean) {
         turn(abdomen, pitch(angle - hipPitch));
         turn(torso, pitch(chestPitch - angle + breath * 1.25));
       };
-      spine(seated ? -22 : -65);
+      spine(seated ? 16 : -65);
       if (t === 0) pelvisHeight = .002 - minimum('Hips');
-      place(body, world(body).add(vec(0, pelvisHeight, 0)));
+      place(body, world(body).add(vec(0, pelvisHeight + (seatLift ?? 0), 0)));
       if (t === 0 && !seated) {
         // A backpack is rigid to the torso, while hair is attached to the head.
         // Recline until either support meets the floor.
@@ -135,8 +138,8 @@ async function appendPoses(file: string, skirt: boolean) {
           else raised = chestPitch;
         }
       }
-      spine(seated ? -22 : waistAngle);
-      turn(bone('Neck'), pitch(seated ? 13 : 0));
+      spine(seated ? 16 : waistAngle);
+      turn(bone('Neck'), pitch(seated ? -6 : 0));
       for (const [side, sign] of [['L', 1], ['R', -1]] as const) {
         const leg = bone('UpperLeg.' + side), shin = bone('LowerLeg.' + side);
         const foot = bone('Foot.' + side), pole = bone('PoleTarget.' + side);
@@ -144,19 +147,40 @@ async function appendPoses(file: string, skirt: boolean) {
         // orientation first to determine how high the bound ankle sits above the heel.
         const ankleOffset = vec(0, .085, .019).multiplyScalar(unit);
         const shinVector = rest.get(foot)!.wp.clone().add(ankleOffset).sub(rest.get(shin)!.wp);
-        const footTurn = pitch(seated ? -66 : -72);
+        // Turn the instep toward the opposite knee and rest the outer edge on the floor.
+        const footTurn = seated
+          ? new Quaternion().setFromAxisAngle(vec(0, 1, 0), -sign * Math.PI * .48)
+            .multiply(new Quaternion().setFromAxisAngle(vec(0, 0, 1), -sign * .85))
+          : pitch(-72);
         worldRotation(foot, footTurn.clone().multiply(rest.get(foot)!.wq));
         ankleOffset.applyQuaternion(footTurn);
         const ankleY = world(foot).y + ankleOffset.y - minimum(foot.userData.name) + .002;
-        const kneeY = Math.max(ankleY, world(leg).y) + (seated ? .050 : -.021) * unit;
+        const kneeY = seated ? .163 * unit : Math.max(ankleY, world(leg).y) - .021 * unit;
         const direct = (length: number, rise: number, spread: number) => {
           const forward = Math.sqrt(Math.max(0, length * length - rise * rise));
           return vec(sign * spread, 0, 1).normalize().multiplyScalar(forward).add(vec(0, rise, 0));
         };
         const thigh = world(shin).sub(world(leg));
-        aim(leg, thigh, direct(thigh.length(), kneeY - world(leg).y, .11));
+        const thighTarget = direct(thigh.length(), kneeY - world(leg).y, seated ? .86 : .11);
+        // A little fore-aft stagger makes room for both shoes at the crossing.
+        const shinTarget = seated
+          ? vec(-sign, 0, side === 'L' ? .48 : .02).normalize()
+            .multiplyScalar(Math.sqrt(shinVector.lengthSq() - (ankleY - kneeY) ** 2))
+            .add(vec(0, ankleY - kneeY, 0))
+          : undefined;
+        aim(leg, thigh, thighTarget.clone());
+        if (shinTarget) {
+          // Aim the kneecap away from the folding calf. The thigh's roll also
+          // orients the bound trouser leg before the knee hinge is flexed.
+          const axis = thighTarget.clone().normalize();
+          const cap = vec(0, 0, 1).applyQuaternion(orientation(leg).multiply(rest.get(leg)!.wq.clone().invert()))
+            .projectOnPlane(axis).normalize();
+          const outward = shinTarget.clone().negate().projectOnPlane(axis).normalize();
+          const roll = Math.atan2(axis.dot(cap.clone().cross(outward)), cap.dot(outward));
+          turn(leg, new Quaternion().setFromAxisAngle(axis, roll));
+        }
         const shinDelta = orientation(shin).multiply(rest.get(shin)!.wq.clone().invert());
-        aim(shin, shinVector.clone().applyQuaternion(shinDelta), direct(shinVector.length(), ankleY - world(shin).y, .08));
+        aim(shin, shinVector.clone().applyQuaternion(shinDelta), shinTarget ?? direct(shinVector.length(), ankleY - world(shin).y, .08));
         const ankleNow = shinVector.applyQuaternion(orientation(shin).multiply(rest.get(shin)!.wq.clone().invert())).add(world(shin));
         place(foot, ankleNow.sub(ankleOffset));
         place(pole, world(shin).add(vec(0, .03 * unit, 0)));
@@ -170,22 +194,24 @@ async function appendPoses(file: string, skirt: boolean) {
         const shoulder = world(upper);
         // The bare-arm mesh has a long decimated strip from the sleeve to the
         // wrist. Put its hinge at the cuff, where the mesh has a ring of vertices.
-        const cuffFraction = seated ? .53 : .68;
+        const cuffFraction = seated ? (skirt ? .97 : .74) : .68;
         const hinge = shoulder.clone().lerp(world(lower), cuffFraction);
         const armLength = shoulder.distanceTo(hinge);
         const handLength = .104 * unit * upper.scale.y;
-        const foreLength = world(lower).distanceTo(hinge) + world(lower).distanceTo(world(palm)) + handLength;
-        const goal = seated ? vec(sign * .24, .019, 0).multiplyScalar(unit)
+        const fullForeLength = world(lower).distanceTo(hinge) + world(lower).distanceTo(world(palm)) + handLength;
+        const goal = seated ? world(shin).add(vec(-sign * .021, .035, .01).multiplyScalar(unit))
           : world(bone('Head')).add(vec(sign * .06, -.10, -.198).multiplyScalar(unit));
-        if (seated) {
-          const dy = shoulder.y - goal.y, dx = shoulder.x - goal.x;
-          const reach = (armLength + foreLength) * .999;
-          goal.z = shoulder.z - Math.sqrt(Math.max(0, reach * reach - dx * dx - dy * dy));
-        }
+        const distance = shoulder.distanceTo(goal);
         const line = goal.clone().sub(shoulder).normalize();
-        const reach = MathUtils.clamp(shoulder.distanceTo(goal), Math.abs(armLength - foreLength) + .001, armLength + foreLength - .001);
+        // With a short sleeve, its edge and the wrist share long skin triangles.
+        // Keep a slight elbow bend and tuck the proximal forearm into the sleeve.
+        const foreLength = seated && !skirt
+          ? Math.min(fullForeLength, Math.sqrt(distance ** 2 + armLength ** 2 - 2 * distance * armLength * Math.cos(.19)))
+          : fullForeLength;
+        const sleeveOverlap = fullForeLength - foreLength;
+        const reach = MathUtils.clamp(distance, Math.abs(armLength - foreLength) + .001, armLength + foreLength - .001);
         const along = (reach * reach + armLength * armLength - foreLength * foreLength) / (2 * reach);
-        const elbowOut = seated ? vec(sign * .46, .06, -.55) : vec(sign, .08, -.42);
+        const elbowOut = seated ? vec(sign * .48, -.70, -.56) : vec(sign, .08, -.42);
         elbowOut.addScaledVector(line, -line.dot(elbowOut)).normalize();
         const elbow = shoulder.clone().addScaledVector(line, along)
           .addScaledVector(elbowOut, Math.sqrt(Math.max(0, armLength * armLength - along * along)));
@@ -194,12 +220,16 @@ async function appendPoses(file: string, skirt: boolean) {
         const lowerStart = world(lower).sub(pivot);
         const foreTurn = new Quaternion().setFromUnitVectors(world(palm).sub(world(lower)).normalize(), goal.sub(pivot).normalize());
         turn(lower, foreTurn);
-        place(lower, lowerStart.applyQuaternion(foreTurn).add(pivot));
+        const wristDirection = world(palm).sub(world(lower)).normalize();
+        place(lower, lowerStart.applyQuaternion(foreTurn).add(pivot).addScaledVector(wristDirection, -sleeveOverlap));
         if (seated) {
-          // The mitten ends above the longer finger controls. Flex the wrist
-          // and spread the fingers along the ground behind the body.
-          aim(palm, world(bone('Fingers.' + side)).sub(world(palm)), vec(sign * .17, -.50, -.85));
+          // Lay the fingers over the knee toward the folded shin.
+          aim(palm, world(bone('Fingers.' + side)).sub(world(palm)), vec(-sign * .40, -.36, .75));
         }
+      }
+      if (seated && seatLift === undefined) {
+        seatLift = Math.max(0, .002 - minimum('Hips', 'UpperLeg.L', 'UpperLeg.R'));
+        continue;
       }
       for (const [b, track] of keyed) {
         track.translation.push(...b.position.toArray());

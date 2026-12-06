@@ -77,6 +77,9 @@ def main() -> None:
                 'buildingIds': [],
             },
         }
+        if place.get('destination'):
+            # Indoor shop (e.g. the SC B1 coop): 「前往」 routes to this world destination, not the outdoor anchor.
+            buildings[pid]['poi']['destination'] = place['destination']
         anchors[pid] = {
             'node': node['id'],
             'label': place['name'],

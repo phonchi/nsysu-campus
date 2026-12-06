@@ -235,7 +235,7 @@ describe('local avatar', () => {
       a.setGroundPose('sitGround'); for (let i = 0; i < 60; i++) a.update(DT, frame());
       a.root.updateMatrixWorld(true);
       const sitHead = along('Head');
-      expect(sitHead.dot(back)).toBeGreaterThan(.2); expect(sitHead.y).toBeGreaterThan(.5); expect(sitHead.y).toBeLessThan(GROUND_POSE_SHAPE.sitGround.eyeHeight + .05);
+      expect(sitHead.dot(back)).toBeCloseTo(body === 'f' ? -.039 : -.001, 1); expect(sitHead.y).toBeGreaterThan(.5); expect(sitHead.y).toBeLessThan(GROUND_POSE_SHAPE.sitGround.eyeHeight + .05);
       a.setGroundPose(undefined);
     }
   });
@@ -253,21 +253,21 @@ describe('camera on the ground', () => {
   const run = (r: CameraRig, n = 240, foot = new T.Vector3()) => { for (let i = 0; i < n; i++) r.update(DT, { foot, running: false, moving: false }); };
   const up = (cam: T.PerspectiveCamera) => cam.getWorldDirection(new T.Vector3());
 
-  it('first person, sitting: the eye comes down to the head (leaning back on the hands), and the view stays level', () => {
+  it('first person, sitting: the eye comes down to the upright head, and the view stays level', () => {
     const { cam, r } = rig('firstPerson'); run(r, 5); const pitch = r.pitch;
     expect(cam.position.y).toBeCloseTo(EYE, 1); // the rig's own sweep keeps 1 cm back
     r.setGroundView(view('sitGround')); run(r);
     expect(cam.position.y).toBeCloseTo(GROUND_POSE_SHAPE.sitGround.eyeHeight, 1);
-    expect(cam.position.z).toBeCloseTo(GROUND_POSE_SHAPE.sitGround.eyeBack, 1); expect(cam.position.z).toBeGreaterThan(.15); // heading 0 faces -Z, so behind the root is +Z
+    expect(cam.position.z).toBeCloseTo(GROUND_POSE_SHAPE.sitGround.eyeBack, 1); expect(cam.position.z).toBeLessThan(-.14); // the seated eyes are forward of the root
     expect(cam.position.x).toBeCloseTo(0, 5); expect(r.pitch).toBe(pitch);
   });
   it('the body extents are the measured union of the two players (astra-report.md)', () => {
     const { sitGround, lie } = GROUND_POSE_SHAPE;
     expect([lie.back, lie.front, lie.halfWidth]).toEqual([.9, .65, .31]);
-    expect(sitGround.back).toBeGreaterThanOrEqual(.691); expect(sitGround.front).toBeGreaterThanOrEqual(.643); expect(sitGround.halfWidth).toBeGreaterThanOrEqual(.285);
+    expect([sitGround.back, sitGround.front, sitGround.halfWidth]).toEqual([.26, .30, .31]);
   });
   // Root-space eye of the first frame of each clip, from astra-report.md: [height, metres behind the root].
-  const MEASURED = { f: { sitGround: [.755, .205], lie: [.336, .684] }, m: { sitGround: [.665, .298], lie: [.286, .710] } } as const;
+  const MEASURED = { f: { sitGround: [.781, -.1755], lie: [.336, .684] }, m: { sitGround: [.794, -.1371], lie: [.286, .710] } } as const;
   it.each(['f', 'm'] as const)('student-%s first person: the eye is this body\'s own head, frame by frame, not a shared number', async body => {
     const g = await loadRideAsset(`public/models/characters/student-${body}.glb`);
     expect(g.animations.map((c: T.AnimationClip) => c.name)).toEqual(expect.arrayContaining(['SitGround', 'Lie']));

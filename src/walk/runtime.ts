@@ -625,6 +625,10 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   function walkOutdoor(anchor: string) {
     if (inShop()) return;
     anchor = ({AD:'admin',IL:'library',GATE:'gate',TUNNEL:'tunnel-west'} as Record<string,string>)[anchor] ?? anchor;
+    // A card whose place is indoors (the SC B1 coop) routes into that room through the building, not to an outdoor stop.
+    const indoor = (campusInfo?.buildings?.[anchor]?.poi as { destination?: string } | undefined)?.destination;
+    const room = indoor ? world.destinations.find(d => d.id === indoor) : undefined;
+    if (room) { goTo(room); return; }
     if(!routesValidated) { say('場景碰撞與步道仍在準備，請稍候再開始帶路。');return; }
     routes?.avoid.splice(0);
     const tunnel = uiPlacements?.tunnel && terrainRef ? fullTunnelProfile(uiPlacements.tunnel,(x,z)=>terrainRef!.heightAt(x,z)) : undefined;

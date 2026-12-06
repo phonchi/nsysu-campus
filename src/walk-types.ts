@@ -48,5 +48,7 @@ export interface HamasenContext {
 export interface CampusStructure {
  version:number;placements:Record<string,StructurePlacement>;stairCores:Record<string,StairCore[]>;lifts:Record<string,LiftSpec[]>;
  roomOverrides:Record<string,Record<string,Point2[]|null>>;connectors:JoinConnector[];railGaps?:Record<string,{p:Point2;width:number}[]>;
+ /** Floor id -> indexes into that floor's `holes`: source voids of a lowest basement that are filled as floor but walled off on all sides, so no room appears that the plan does not have. */
+ enclosedVoids?:Record<string,number[]>;
  context:{landmarks:ContextBuilding[];background:ContextBuilding[];roads:ContextRoad[];water:{id:string;kind:string;points:Point2[]}[];sport:{id:string;kind:string;sport?:string;polygon:Point2[]}[];hamasen?:HamasenContext};
 }

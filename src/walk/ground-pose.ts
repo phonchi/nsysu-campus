@@ -7,10 +7,10 @@ export const GROUND_POSES: readonly GroundPoseId[] = ['sitGround', 'lie'];
 export const isGroundPose = (v: unknown): v is GroundPoseId => v === 'sitGround' || v === 'lie';
 
 /** Body of a pose in the character's own frame, metres from the root (the capsule's footpoint, which never
- * moves): `front` toward the facing (the feet), `back` behind it (hands when sitting, head when lying).
+ * moves): `front` toward the facing (the feet), `back` behind it (backpack when sitting, head when lying).
  * Body extents are the union of the two player bodies over the whole breathing loop, rounded outward
  * (artifacts/v20/briefs/astra-report.md): Lie head side 0.90, feet side 0.65, 0.31 to each side;
- * SitGround z −0.691…+0.643, |x| ≤ 0.285.
+ * SitGround z −0.259…+0.294, x −0.290…+0.304 (artifacts/v21/briefs/astra-report.md).
  * `eyeHeight`/`eyeBack` are NOT what first person uses on a real model: there the eye follows the Head bone
  * every frame (HEAD_EYE_OFFSET, Avatar.eyePoint), because the two bodies differ (lying: 0.336 m vs 0.286 m).
  * They are only the stand-in for a figure without a Head bone (the capsule shown before the model loads). */
@@ -22,7 +22,7 @@ export interface GroundPoseShape {
   pitch?: number; pitchMax?: number;
 }
 export const GROUND_POSE_SHAPE: Record<GroundPoseId, GroundPoseShape> = {
-  sitGround: { front: .65, back: .7, halfWidth: .29, eyeHeight: .71, eyeBack: .25, pivotHeight: .7, pivotBack: 0 },
+  sitGround: { front: .30, back: .26, halfWidth: .31, eyeHeight: .79, eyeBack: -.16, pivotHeight: .7, pivotBack: 0 },
   lie: { front: .65, back: .9, halfWidth: .31, eyeHeight: .31, eyeBack: .7, pivotHeight: .5, pivotBack: .12, pitch: Math.PI / 3, pitchMax: 1.45 },
 };
 /** Midpoint of the two pupils in the Head bone's own (unscaled) coordinates, per player body. `Head.localToWorld`

@@ -14,6 +14,8 @@ import { projectRoadGeometry, subtractSurfacePolygon, surfaceCutters, type Surfa
 import { planScienceInterior, addScienceInterior, SCIENCE_SHOP_ROOMS } from './world/science-interiors';
 import { isHamasenModelFootprint } from './world/landmarks';
 export const FLOOR_HEIGHT=3.7;
+/** The soffit hangs this far under its slab; a basement lid sits this far above the basement floor. */
+export const SOFFIT_GAP=.06,BASEMENT_LID=3.4;
 export const floorY=(level:number)=>(level<0?level:level-1)*FLOOR_HEIGHT+.08;
 export interface WorldDoor {id:string;position:T.Vector3;outside:T.Vector3;inside:T.Vector3;group:T.Group;panel:T.Object3D;closedBox:T.Box3;normal?:T.Vector3;open:number;target:number;label:string;buildingId:string;floorId:string;}
 export interface WorldFloor {data:WalkFloor;buildingId:string;group:T.Group;y:number;}
@@ -29,6 +31,16 @@ const crosses=(a:Point2[],b:Point2[])=>a.some((p,i)=>{const q=a[(i+1)%a.length];
 /** A slab hole must lie inside the outline and be disjoint from the holes already cut. */
 const holeFits=(hole:Point2[],outline:Point2[],holes:Point2[][])=>hole.every(p=>pointIn(p,outline))&&!crosses(hole,outline)&&holes.every(h=>!crosses(hole,h)&&!hole.some(p=>pointIn(p,h))&&!h.some(p=>pointIn(p,hole)));
 function plane(parent:T.Object3D,poly:Point2[],holes:Point2[][],y:number,c:string){const m=new T.Mesh(new T.ShapeGeometry(shapeOf(poly,holes)),mat(c));m.rotation.x=-Math.PI/2;m.material.side=T.DoubleSide;m.position.y=y;m.receiveShadow=true;parent.add(m);return m;}
+/** Display-only underside of a slab: the same outline and openings, facing down. Walk-art gives slabs, the
+ * ground and room ceilings one-sided materials, so without it a storey seen from below is open to the sky.
+ * It shares the room-ceiling colour, so it joins that batch (no extra draw call) and the LOD cutaway lifts it
+ * off with the ceilings. Facing down, it also shades the storey below. */
+function soffit(parent:T.Object3D,poly:Point2[],holes:Point2[][],y:number){
+ const m=plane(parent,poly,holes,y,'#e6e1d4'),g=m.geometry,ix=g.index!,normal=g.attributes.normal;
+ for(let n=0;n<ix.count;n+=3){const a=ix.getX(n);ix.setX(n,ix.getX(n+2));ix.setX(n+2,a);}
+ for(let i=0;i<normal.count;i++)normal.setXYZ(i,-normal.getX(i),-normal.getY(i),-normal.getZ(i));
+ m.castShadow=true;return m;
+}
 function rect(x1:number,z1:number,x2:number,z2:number):Point2[]{return [[x1,z1],[x2,z1],[x2,z2],[x1,z2]];}
 function wall(parent:T.Object3D,a:Point2,b:Point2,y:number,height:number,color:string,thick=.16){const dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz);if(len<.07)return;const m=box(parent,len,height,thick,(a[0]+b[0])/2,y+height/2,(a[1]+b[1])/2,color);m.rotation.y=-Math.atan2(dz,dx);return m;}
 function projectToEdge(p:Point2,a:Point2,b:Point2){const dx=b[0]-a[0],dz=b[1]-a[1],den=dx*dx+dz*dz,t=den?T.MathUtils.clamp(((p[0]-a[0])*dx+(p[1]-a[1])*dz)/den,0,1):0;return {t,p:[a[0]+dx*t,a[1]+dz*t] as Point2,d:Math.hypot(p[0]-a[0]-dx*t,p[1]-a[1]-dz*t)};}
@@ -389,7 +401,7 @@ export function effectiveRooms(f:WalkFloor,structure:CampusStructure):WalkRoom[]
 /** SC display names are independent of stable room/portal identifiers. */
 function scienceDoorLabel(room:WalkRoom,roomIds:string[]|undefined,rooms:WalkRoom[]):string{
  const labels=(roomIds??[room.id]).map(id=>rooms.find(r=>r.id===id)).filter((r):r is WalkRoom=>!!r)
-  .map(r=>r.kind==='restroom'?r.displayName??'廁所':r.code?(r.displayName?`${r.code} ${r.displayName}`:r.code):'教室');
+  .map(r=>r.kind==='restroom'?r.displayName??'廁所':r.code?(r.displayName?`${r.code} ${r.displayName}`:r.code):SCIENCE_SHOP_ROOMS[r.id]??'教室');
  return [...new Set(labels)].join('／')||'教室';
 }
 export function buildingFrame(structure:CampusStructure,id:string){const p=structure.placements[id];return new T.Matrix4().compose(new T.Vector3(p.x,0,p.z),new T.Quaternion().setFromEuler(new T.Euler(0,p.rotation,0)),new T.Vector3(p.scale,1,p.scale));}
@@ -584,12 +596,27 @@ export function buildWalkWorld(data:WalkBuilding[],structure:CampusStructure,ter
   for(const f of floors){
    const ordinal=storey(f,maxLevel),y=floorY(ordinal),fg=new T.Group(),fc=new T.Group();fg.name=f.id;building.add(fg);collision.add(fc);out.floors.push({data:f,buildingId:b.id,group:fg,y});
    const entry=f.access?.entry??f.stairs?.[0]?.position??[f.bounds[2],0] as Point2;
-   const holes=(f.holes??[]).map(h=>h.slice());
+   // Nothing lies under the lowest basement: a source void there (a light well) is floor, not a pit to fall into.
+   const lowestBasement=f.level<0&&f===floors[0];
+   const holes=(lowestBasement?[]:f.holes??[]).map(h=>h.slice());
    for(const lift of lifts)if(y>=Math.min(...lift.stops.map(s=>floorY(s.storey)))-.01&&y<=Math.max(...lift.stops.map(s=>floorY(s.storey)))+.01){
     // An invalid hole (outside the slab, or overlapping another hole) would break triangulation of the whole slab.
     if(holeFits(lift.shaftPolygon,f.access?.walkOutline??f.outline,holes))holes.push(lift.shaftPolygon);else console.warn(`${lift.id}: ${f.id} 樓板無法開井道洞（超出樓板或與既有開口重疊）`);}
    for(const core of cores){const own=core.levels.find(l=>l.floorId===f.id);if(own&&own.storey>Math.min(...core.levels.map(l=>l.storey)))holes.push(coreRect(core,core.length,core.width));}
    const walkOutline=f.access?.walkOutline??f.outline;const slab=plane(fg,walkOutline,holes,y+data.indexOf(b)*.002,palette.floor);fc.add(slab.clone());
+   // A filled void stays out of reach where campus-structure says so: walled to the lid like the basement's outer wall.
+   if(lowestBasement)for(const index of structure.enclosedVoids?.[f.id]??[]){const h=f.holes?.[index];if(!h)throw new Error(`${f.id}: enclosedVoids 指到不存在的洞 ${index}`);for(let i=0;i<h.length;i++)pairWall(fg,fc,h[i],h[(i+1)%h.length],y,BASEMENT_LID,'#a99f8c');}
+   // Ceiling of the storey below (its group stays in detail one storey away, see walk-lod).
+   if(ordinal>1)soffit(fg,walkOutline,holes,y-SOFFIT_GAP);
+   if(f.level<0){
+    // A basement reaches beyond the slab above (under lawn and paving), so it carries its own lid, open only
+    // where a stair or a lift goes on up. It sits on the 3.4 m basement walls, under the ground plane.
+    const open:Point2[][]=[];
+    const tryOpen=(hole:Point2[],id:string)=>{if(holeFits(hole,walkOutline,open))open.push(hole);else console.warn(`${id}: ${f.id} 頂蓋無法開口（超出輪廓或與既有開口重疊）`);};
+    for(const core of cores){const own=core.levels.find(l=>l.floorId===f.id);if(own&&own.storey<Math.max(...core.levels.map(l=>l.storey)))tryOpen(coreRect(core,core.length,core.width),core.id);}
+    for(const lift of lifts)if(lift.stops.some(s=>floorY(s.storey)>y+.01)&&lift.stops.some(s=>floorY(s.storey)<y+.01))tryOpen(lift.shaftPolygon,lift.id);
+    soffit(fg,walkOutline,open,y+BASEMENT_LID);
+   }
    const entryPortal=f.access?.portals.find(p=>p.id===f.access?.entryPortalId),entryNode=entryPortal?.nodeIds?.find(id=>id!=='@outside'),entryStand=(entryNode?entryPortal?.clearancePositions?.[entryNode]:undefined)??f.access?.entryClearancePosition;
    const floorEntry=new T.Vector3(entryStand?.[0]??entry[0],y,entryStand?.[1]??entry[1]).applyMatrix4(frame);out.destinations.push({id:f.id+'-entrance',category:'entrance',label:`${b.name} ${f.label} · ${f.level===1?'樓層入口':'樓梯口'}`,buildingId:b.id,floorId:f.id,position:floorEntry.toArray(),level:f.level});
    let perimeterEntry=entry,entryDistance=Infinity;for(let i=0;i<walkOutline.length;i++){const projection=projectToEdge(entry,walkOutline[i],walkOutline[(i+1)%walkOutline.length]);if(projection.d<entryDistance){entryDistance=projection.d;perimeterEntry=projection.p;}}

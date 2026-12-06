@@ -51,6 +51,10 @@ void main() {
   bool inside = all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)));
   float ground = inside ? texture2D(uHeights, uv).r + uOffset : -50.0;
   float depth = uSeaLevel - ground;
+  // The flat campus pad (height exactly 0 in the grid) has no sea under it. The plane spans the whole map at sea
+  // level, so where the pad is opened from above (a basement stairwell, a lift pit) it used to show as a sheet
+  // of white foam just below the floor. Shores and quays keep their foam: they are never on the pad.
+  if (inside && depth < -.25 && abs(ground - uOffset) < .001) discard;
   // Distance past the DEM edge pushes the colour to the deep strait.
   vec2 out2 = max(max(uExt.xy - vW.xz, vW.xz - uExt.zw), vec2(0.0));
   float far = smoothstep(0.0, 600.0, length(out2));

@@ -16,8 +16,8 @@ export interface InteriorLayout {
 }
 const LECTURES = new Set(['SC1005', 'SC1001', 'SC2001', 'SC3001']);
 /** Unnumbered rooms with a known use. 翠理商行（理百） is officially in the SC basement (總務處資產經營管理組);
- * the exact room is not published, so the largest B1 room beside the central stair is used (示意). */
-export const SCIENCE_SHOP_ROOMS: Readonly<Record<string, string>> = { 'SC-B1-region-009': '翠理商行（理百）' };
+ * the user placed it at the foot of the west stair by 行政大樓 (SC-stair-4); the B1 room off that stair lobby is used (示意). */
+export const SCIENCE_SHOP_ROOMS: Readonly<Record<string, string>> = { 'SC-B1-region-039': '翠理商行（理百）' };
 const unit = new T.BoxGeometry(1, 1, 1);
 const solidMaterial = new T.MeshBasicMaterial({color:'#35484c'});
 export const isDecoratedOffice = (code: string) => /^SC[23]002-[1-7]$/.test(code) || code === 'SC4010';
@@ -88,11 +88,24 @@ export function planScienceInterior(room: WalkRoom, floor: WalkFloor, scale: num
   const shelf = (x: number, z: number, turn = 0, w = 1.2) => add('bookcase', x, z, w, .34, 1.95, turn);
   if (shop) {
     layout.use = 'campus-shop';
-    // Drinks coolers line the back wall, gondolas run front-to-back, the till faces the door.
-    for (let x = x1 - 1; x > x1 - 6.5; x -= 1.1) add('fridge', x, z0 + .55, 1, .7, 1.95);
-    for (let x = x0 + 1.6; x < x1 - 1.5; x += 2.3) add('shop-shelf', x, (z0 + z1) / 2 - .2, 3, .9, 1.45, 1);
+    // The shop room is an irregular plan-derived polygon (SC-B1-region-039): try each fixture along the walls and across
+    // the floor, keeping whatever fits, rather than assuming a rectangle with the door opposite the back wall.
+    const count = (kind: InteriorKind) => layout.items.filter(i => i.kind === kind).length;
+    // Drinks coolers line the walls (back wall first).
+    for (let x = x1 - 1; x > x0 + .4 && count('fridge') < 5; x -= 1.1) add('fridge', x, z0 + .55, 1, .7, 1.95);
+    for (let z = z0 + 1; z < z1 - .4 && count('fridge') < 5; z += 1.1) add('fridge', x0 + .55, z, 1, .7, 1.95, 1);
+    for (let z = z0 + 1; z < z1 - .4 && count('fridge') < 5; z += 1.1) add('fridge', x1 - .55, z, 1, .7, 1.95, 3);
+    // Gondolas on the open floor, long ones first, then shorter ones where the room narrows.
+    for (const w of [3, 2.2, 1.6]) for (const turn of [1, 0]) for (let z = z0 + 1; z < z1 - .8; z += .5) for (let x = x0 + 1; x < x1 - .8; x += .5) {
+      if (count('shop-shelf') >= 4) break;
+      add('shop-shelf', x, z, w, .9, 1.45, turn);
+    }
+    // The till: the free spot nearest the door, at least 1.4 m inside.
     const door = portals[0] ? (portals[0].perRoomPosition?.[room.id] ?? portals[0].position) : [(x0 + x1) / 2 / scale, z1 / scale];
-    for (const dx of [2.3, -2.3, 3.4, -3.4]) if (add('counter', door[0] * scale + dx, z1 - 1.1, 2, .7, 1.05)) break;
+    const [dx0, dz0] = [door[0] * scale, door[1] * scale], spots: Point2[] = [];
+    for (let z = z0 + .6; z < z1 - .4; z += .4) for (let x = x0 + .6; x < x1 - .4; x += .4) if (Math.hypot(x - dx0, z - dz0) >= 1.4) spots.push([x, z]);
+    spots.sort((a, b) => Math.hypot(a[0] - dx0, a[1] - dz0) - Math.hypot(b[0] - dx0, b[1] - dz0));
+    for (const [x, z] of spots) if (add('counter', x, z, 2, .7, 1.05) || add('counter', x, z, 2, .7, 1.05, 1)) break;
     add('cabinet', x0 + .65, z0 + .5, .9, .5, 1.6);
   } else if (LECTURES.has(code)) {
     layout.use = 'tiered-lecture';

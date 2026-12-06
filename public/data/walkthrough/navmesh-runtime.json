@@ -1,10 +1,10 @@
 {
   "status": "ready",
   "scope": "campus-science-engineering-v2",
-  "createdAt": "2026-12-06T04:03:14.955Z",
+  "createdAt": "2026-12-06T09:00:01.740Z",
   "validationPassed": true,
-  "binaryBytes": 28743844,
-  "binarySha256": "13e62eb601ff5074ca9b0e915939a67c130d9e7cf6375762637a53144c215f1f",
+  "binaryBytes": 28731836,
+  "binarySha256": "68e34643dd156744d093ab936343345f3a77fb02c2c81600881b46d0b0417bf2",
   "surfaceVersion": "terrain-triangles-v2:ac281231:141bb6ad",
   "coverage": {
     "total": 1036,

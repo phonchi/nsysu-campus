@@ -20,8 +20,8 @@ interface CampusSignSpec {
 
 const CAMPUS_SIGNS: readonly CampusSignSpec[] = [
   { id: 'shanhai-lou', title: '山海樓饗食廣場', sub: '活動中心 2F・學生餐廳', color: '#b8452d', x: -155.5, z: -167.2, yaw: 0, width: 2.4, height: .96 },
-  // SC 1F, just east of the central stair (SC-stair-2) on the way to the B1 shop (SC-B1-region-009, 示意).
-  { id: 'sc-coop', title: '↓ B1 翠理商行（理百）', sub: '中央樓梯下樓・平日 07:00–18:30', color: '#287659', x: -8.25, z: 111.0, yaw: Math.PI * .5, width: 2.1, height: .78, hanging: true },
+  // SC 1F at the mouth of the west stair (SC-stair-4, 東綜合大樓東側梯) by 行政大樓; it leads down to the B1 shop (SC-B1-region-039, 示意).
+  { id: 'sc-coop', title: '↓ B1 翠理商行（理百）', sub: '這座樓梯下樓・平日 07:00–18:30', color: '#287659', x: -34.6, z: 37.8, yaw: 0, width: 2.1, height: .78, hanging: true },
   { id: 'cuiheng-e', title: '翠亨 E 餐廳（E 餐）', sub: '翠亨 E 棟 1F・三餐麵食', color: '#c25232', x: 196.8, z: -186.5, yaw: Math.PI * .15, width: 2.3, height: .92 },
   { id: 'wuling-milo', title: '武嶺米羅餐廳', sub: '武嶺一村・三餐與宵夜', color: '#a8442a', x: -267.2, z: -305.5, yaw: -Math.PI * .5, width: 2.3, height: .92 },
   { id: 'louisa-360', title: '路易莎', sub: '360 藝文空間 1F・07:00–21:00', color: '#6b4630', x: -176.5, z: -70.5, yaw: 0, width: 2.2, height: .92 },

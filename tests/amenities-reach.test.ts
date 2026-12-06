@@ -106,7 +106,7 @@ it('sampled points are walked to from the door of their room', () => {
   const lengths: Record<string, number> = {};
   // The shelf of the review (the one against the wall to SC-4F-region-004), a reading seat, a computer chair, the shop till.
   const shelf = pick('SC4009', '借書・書架', (a, b) => Math.hypot(a.position[0] - 2.014, (a.position[2] as number) - 113.673) - Math.hypot(b.position[0] - 2.014, (b.position[2] as number) - 113.673));
-  for (const [name, target] of Object.entries({ 'SC4009 shelf': shelf, 'SC4009 reading seat': pick('SC4009', '坐下・閱覽座'), 'SC4009 catalogue': pick('SC4009', '用電腦・查館藏'), 'SC2004 computer': pick('SC2004', '用電腦・查選課'), 'shop till': pick('SC-B1-region-009', '結帳・翠理商行') }))
+  for (const [name, target] of Object.entries({ 'SC4009 shelf': shelf, 'SC4009 reading seat': pick('SC4009', '坐下・閱覽座'), 'SC4009 catalogue': pick('SC4009', '用電腦・查館藏'), 'SC2004 computer': pick('SC2004', '用電腦・查選課'), 'shop till': pick('SC-B1-region-039', '結帳・翠理商行') }))
     lengths[name] = walkTo(target.point, target.roomId);
   // One generated desk chair in another building.
   const chair = chairs.find(c => world.destinations.some(d => d.roomId === c.id.split('/')[1].split(':')[0]))!; expect(chair).toBeDefined();

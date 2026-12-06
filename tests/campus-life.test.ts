@@ -51,13 +51,15 @@ describe('NSYSU on-campus dining and dormitory POIs', () => {
     expect(info.SC.facts.some(f => f.includes('理院福利社'))).toBe(true);
   });
 
-  it('places 翠理商行（理百） in the SC basement room beside the central stair, with the posted hours', () => {
+  it('places 翠理商行（理百） in the SC B1 room at the foot of the west stair by 行政大樓 (SC-stair-4), routed indoors, with the posted hours', () => {
     const shop = info['campus-poi-sc-coop'];
     expect(shop.name).toBe('翠理商行（理百）');
     expect(shop.facts.join()).toContain('平常日 07:00–18:30');
     expect(shop.links.some(l => l.url.startsWith('https://property-oga.nsysu.edu.tw/'))).toBe(true);
+    // 「前往」 walks into the room itself (user report v21: the card used to stop outside the east wall).
+    expect((shop.poi as { destination?: string }).destination).toBe('SC-B1-region-039');
     const sc = read<{ floors: { id: string; rooms: { id: string; polygon: [number, number][] }[] }[] }>('public/data/walkthrough/SC.json');
-    const room = sc.floors.find(f => f.id === 'SC-B1')!.rooms.find(r => r.id === 'SC-B1-region-009')!;
+    const room = sc.floors.find(f => f.id === 'SC-B1')!.rooms.find(r => r.id === 'SC-B1-region-039')!;
     const structure = read<{ placements: Record<string, { x: number; z: number; rotation: number; scale: number }> }>('public/data/walkthrough/campus-structure.json');
     const p = structure.placements.SC, c = Math.cos(p.rotation), s = Math.sin(p.rotation);
     const world = room.polygon.map(([x, z]): [number, number] => [p.x + p.scale * (x * c + z * s), p.z + p.scale * (-x * s + z * c)]);
