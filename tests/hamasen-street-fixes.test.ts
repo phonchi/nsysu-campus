@@ -67,7 +67,7 @@ const where = (p: StreetProp) => `${p.kind} ${p.x.toFixed(1)},${p.z.toFixed(1)}`
 
 describe('哈瑪星 sightlines', () => {
   it('keeps the line from every card landing (and the camera behind it) to its subject free of tall props', () => {
-    expect(pois).toHaveLength(40);
+    expect(pois).toHaveLength(43);
     // A far silhouette stands outside the district, hundreds of metres off: its line is checked for the
     // first 40 m from the viewpoint towards its real position (labelPosition); no furniture stands beyond.
     const far = pois.filter(b => b.poi!.labelPosition);
@@ -80,6 +80,8 @@ describe('哈瑪星 sightlines', () => {
     }
     for (const b of pois) {
       const view = cardSightView(b.poi!, b.kind === 'landmark'), s: Point2 = [view.x, view.z], [vx, , vz] = b.poi!.approach, l = Math.hypot(vx - s[0], vz - s[1]);
+      // A card that stands on its own subject (the temple night market on the forecourt) has no line to keep open.
+      if (l < .5) { expect(plan.sights.some(zone => zone.card && zone.x === s[0] && zone.z === s[1]), b.name).toBe(false); continue; }
       const camera: Point2 = [vx + (vx - s[0]) / l * 5, vz + (vz - s[1]) / l * 5];
       if (b.kind === 'landmark') {
         const zone = plan.sights.find(zone => zone.card && zone.x === s[0] && zone.z === s[1]);
@@ -105,14 +107,14 @@ describe('哈瑪星 sightlines', () => {
         expect(out > -.2 && out < 10 && side < shop.width / 2 + .3, `${where(p)} in front of ${shop.name}`).toBe(false);
       }
     }
-    expect(shops).toBe(14);
+    expect(shops).toBe(15);
   });
 
   it('keeps the near and far kerb in front of each landmark open, as seen from its street', () => {
     // The street furniture covers the district. The hilltop veranda has its own card sightline above.
     const district = structure.context.hamasen!.polygon;
     const streetLandmarks = pois.filter(b => b.kind === 'landmark' && inPolygon(b.poi!.labelPosition ?? b.poi!.position, district));
-    expect(streetLandmarks).toHaveLength(11);
+    expect(streetLandmarks).toHaveLength(12);
     for (const b of streetLandmarks) {
       const [x, z] = b.poi!.position;
       let best: { d: number; p: Point2; width: number } | undefined;

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+from copy import deepcopy
 import json
 import math
 import re
@@ -91,6 +92,47 @@ def graph_text(graph):
     return json.dumps(graph, ensure_ascii=False, separators=(',', ':')) + '\n'
 
 
+def bridge_approach_node(graph, connected):
+    """Fit the existing cycleway nodes to the walkable arch in canalFootbridge()."""
+    from hamasen_shaochuan import load_roads
+    from v12_world_common import GROUND_Y, Terrain as WalkTerrain
+
+    _, span = load_roads()
+    axis = LineString(span)
+    terrain = WalkTerrain()
+    west, east = [terrain.height_at(*end) - GROUND_Y + .04 for end in span]
+    nodes = graph['nodes']
+    deck = {}
+    for (a, b, _), kind in zip(graph['edges'], graph['edgeKind']):
+        if kind != 'cycleway' or a not in connected:
+            continue
+        for n in (a, b):
+            point = Point(xz(nodes[n]))
+            if axis.distance(point) < .015:  # graph coordinates are rounded to centimetres
+                t = axis.project(point, normalized=True)
+                deck[n] = t
+                nodes[n]['p'][1] = round(west + (east-west)*t + 2.4*math.sin(math.pi*t), 2)
+    # Stop one node toward the ferry from the crown. The deck is still within
+    # the campus information interaction's vertical reach from the ground query here.
+    target = 5/8
+    if not deck or min(abs(t-target) for t in deck.values()) > .04:
+        raise ValueError('No connected cycleway node on the middle section of the canal bridge.')
+    for edge in graph['edges']:
+        a, b, _ = edge
+        if a in deck or b in deck:
+            edge[2] = round(math.dist(nodes[a]['p'], nodes[b]['p']), 2)
+    # Both OSM approaches turn beside the bridge railings. Walk straight out
+    # through the openings to the nearest accessible point on each quay.
+    for mouth, quay in [(min(deck, key=deck.get), (275.22, 688.48)),
+                        (max(deck, key=deck.get), (369.25, 689.12))]:
+        shore = min(connected, key=lambda n: math.dist(xz(nodes[n]), quay))
+        if math.dist(xz(nodes[shore]), quay) > .25:
+            raise ValueError(f'Canal bridge no longer meets the quay path near {quay}.')
+        graph['edges'].append([mouth, shore, round(math.dist(nodes[mouth]['p'], nodes[shore]['p']), 2)])
+        graph['edgeKind'].append('footway')
+    return min(deck, key=lambda n: abs(deck[n]-target))
+
+
 def attach_consulate(graph, connected, terrain):
     """Connect the veranda to the existing campus graph along the playable hill path."""
     from hamasen_shaochuan import campus_approach
@@ -129,8 +171,9 @@ def add_pois(graph):
     places = {p['id']: p for kind in ('landmarks', 'shops') for p in sources[kind]}
     fronts = {p['id']: p for p in read(SHOPFRONTS)['shops']}
     cards = read(CONTENT)['infoCards']
-    if set(cards) != set(LANDMARKS) | set(fronts):
-        raise ValueError('Card IDs must match the landmark models and shopfronts.')
+    landmark_ids = {p['id'] for p in sources['landmarks']}
+    if set(cards) != landmark_ids | set(fronts):
+        raise ValueError('Card IDs must match the landmarks and shopfronts.')
     placements = read(MODELS / 'placements.json')
     terrain = Terrain()
     buildings = [b for kind in ('background', 'landmarks') for b in context[kind]]
@@ -168,8 +211,8 @@ def add_pois(graph):
     for key, card in cards.items():
         pid = PREFIX + key
         place = places[key]
-        if key in LANDMARKS:
-            model, entrance = LANDMARKS[key]
+        if key in landmark_ids:
+            model, entrance = LANDMARKS.get(key, (None, (place['x'], place['z'])))
             candidates = [entrance, *LANDMARK_FALLBACKS.get(key, ())]
             if key != 'mrt-hamasen-exit-1' and has_measured_widths and lanes.contains(Point(entrance)):
                 # A wider measured carriageway can cover a previously inferred
@@ -181,8 +224,10 @@ def add_pois(graph):
                     nx, nz = (kerb.x-entrance[0])/distance, (kerb.y-entrance[1])/distance
                     candidates.extend((kerb.x+nx*d,kerb.y+nz*d) for d in (.4,.8,1.2))
             hosts = place.get('buildingIds', [])
-            position = list(LANDMARK_SUBJECTS[key]) if key in LANDMARK_SUBJECTS else placements[model]['centroid']
-            far, label_height, label_distance = FAR_LABELS.get(key, (None, place['appearance']['heightM'] + 1, None))
+            position = (list(LANDMARK_SUBJECTS[key]) if key in LANDMARK_SUBJECTS else
+                        placements[model]['centroid'] if model else [place['x'], place['z']])
+            label_height = place['labelHeight'] if 'labelHeight' in place else place['appearance']['heightM'] + 1
+            far, label_height, label_distance = FAR_LABELS.get(key, (None, label_height, None))
             street = place['street']
         else:
             front = fronts[key]
@@ -195,6 +240,8 @@ def add_pois(graph):
             street = front['street']
         if key == CONSULATE:
             n = attach_consulate(graph, connected, terrain)
+        elif key == 'ship-canal-bridge':
+            n = bridge_approach_node(graph, connected)
         else:
             for candidate in candidates:
                 x, z = (round(v, 2) for v in candidate)
@@ -216,7 +263,7 @@ def add_pois(graph):
                 if links:
                     break
             else:
-                raise ValueError(f'{key}: no clear outdoor approach near {position} ({entrance if key in LANDMARKS else approaches.get(key)})')
+                raise ValueError(f'{key}: no clear outdoor approach near {position}')
             n = links[0][1] if links[0][0] <= .02 else len(nodes)
             if n == len(nodes):
                 nodes.append({'id': n, 'p': [x, y, z]})
@@ -252,21 +299,23 @@ def main():
     if 'hamasen' not in graph:
         parser.error('Run apply_hamasen.py graph first.')
     bus = graph.get('v12')
-    graph_before = graph_text(graph)
     if bus:
         from apply_v12_bus import strip_v12
         strip_v12(graph)
-        graph_before = graph_text(graph)
+    # The campus-life pass can append its anchors/cards after ours.
+    # JSON object order has no effect on routes, unlike node and edge array order.
+    graph_before = deepcopy(graph)
     cards = add_pois(graph)
     original = INFO.read_text(encoding='utf-8') if not args.graph_only else None
     info = info_text(original, cards) if original is not None else None
-    graph_stale = graph_text(graph) != graph_before
-    if ((args.check or bus) and graph_stale) or (args.check and info != original):
+    graph_stale = graph != graph_before
+    info_stale = info != original and json.loads(info) != json.loads(original)
+    if ((args.check or bus) and graph_stale) or (args.check and info_stale):
         parser.exit(1, 'Hamasen POIs are stale. Regenerate the graph, POIs and bus layer in order.\n')
     if not args.check:
         if graph_stale:
             args.graph.write_text(graph_text(graph), encoding='utf-8')
-        if info != original:
+        if info_stale:
             INFO.write_text(info, encoding='utf-8')
     print(f'Hamasen POIs: {len(cards)} cards and outdoor approaches')
 

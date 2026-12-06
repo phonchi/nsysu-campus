@@ -22,10 +22,16 @@ describe('eatery interior data', () => {
     expect(execFileSync('python3', ['tools/build_eatery_interiors.py', '--check'], { encoding: 'utf8' })).toContain('ok: 18 間');
   });
 
-  it('covers the 14 哈瑪星 shops and the 4 campus dining places, at their doors', () => {
-    const wanted = [...Object.keys(info).filter(id => id.startsWith('hamasen-poi-') && info[id].kind === 'shop'), ...CAMPUS].sort();
+  it('covers the 14 哈瑪星 shop interiors and the 4 campus dining places, at their doors', () => {
+    // 九色香雞排是路邊攤，在戶外點餐，沒有可進入的室內。
+    const stall = 'hamasen-poi-jiuse-chicken-steak';
+    const shops = Object.keys(info).filter(id => id.startsWith('hamasen-poi-') && info[id].kind === 'shop');
+    expect(shops).toContain(stall);
+    const wanted = [...shops.filter(id => id !== stall), ...CAMPUS].sort();
     expect(wanted).toHaveLength(18);
-    expect(specs.map(s => s.id).sort()).toEqual(wanted);
+    const roomIds = specs.map(s => s.id).sort();
+    expect(roomIds).not.toContain(stall);
+    expect(roomIds).toEqual(wanted);
     for (const s of specs) { expect(s.door, s.id).toEqual(info[s.id].poi!.approach); expect(s.name).toBe(info[s.id].name); }
   });
 

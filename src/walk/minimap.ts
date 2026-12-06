@@ -1,5 +1,5 @@
 import type { Vector3 } from 'three';
-import { contentBounds, layoutMapLabels, mapMarkerRadius, graphPathSegments, pathLayerAlpha, pointAt, pointInPolygon, polygonCenter, type MapBounds, type MapPoint, type OutdoorMapGraph, type PlacedMapLabel } from './campus-map-view';
+import { contentBounds, layoutMapLabels, mapMarkerRadius, graphPathSegments, pathLayerAlpha, pointAt, pointInPolygon, polygonCenter, type LabelBox, type MapBounds, type MapPoint, type OutdoorMapGraph, type PlacedMapLabel } from './campus-map-view';
 import { HAMASEN_MAP_ALIASES, hamasenMarkerStyle, SHOP_MAP_SCALE, type HamasenMapPlace } from '../map/map-landmarks';
 
 import type { SeaExtras } from '../world/water-v14-types';
@@ -10,16 +10,18 @@ export { waterMapExtent } from './water-map';
 type P = [number, number];
 export interface MapLabel { id: string; label: string; x: number; z: number; priority: number; minScale?: number; major?: boolean }
 export interface MapBuilding { id: string; name: string; kind: string; walkable: boolean; polygon: P[]; holes?: P[][] }
-interface MapData { base?: { url: string; bounds: [number, number, number, number] }; buildings: MapBuilding[]; background: P[][]; backgroundHoles?: Record<number,P[][]>; roads: { kind: string; width: number; points: P[] }[]; railways?: { points: P[] }[]; hamasenPlaces?: HamasenMapPlace[]; campusPlaces?: HamasenMapPlace[] }
+interface MapData { base?: { url: string; bounds: [number, number, number, number] }; buildings: MapBuilding[]; background: P[][]; backgroundHoles?: Record<number,P[][]>; roads: { kind: string; width: number; points: P[] }[]; railways?: { points: P[] }[]; hamasenPlaces?: HamasenMapPlace[]; minimapLabelIds?: string[]; campusPlaces?: HamasenMapPlace[] }
 const KIND: Record<string, string> = { teaching: '#c75f4a', admin: '#e9b949', life: '#4d9a44', scenic: '#2c7f91', dorm: '#6b57a6' };
 
 /** The label sources used by the overview, shared with actual-data uniqueness checks. */
 export function collectMapLabels(buildings: readonly MapBuilding[], places: readonly MapLabel[], markers: readonly MapMarker[], graphLabels: readonly MapLabel[], selected?: string): MapLabel[] {
   const markerIds = new Set(markers.map(m => m.id));
+  // The market shares the temple forecourt. Show its name when its pin is selected.
+  const namedMarkers = markers.filter(m => m.id !== 'hamasen-poi-temple-night-market' || m.id === selected);
   return [...graphLabels, ...places, ...buildings.filter(b => !markerIds.has(HAMASEN_MAP_ALIASES[b.id]) && !places.some(p => p.id === `building:${b.id}`)).map(b => {
     const [x, z] = polygonCenter(b.polygon);
     return { id: `building:${b.id}`, label: b.name, x, z, priority: b.walkable ? 4 : 2, minScale: b.walkable ? .35 : .65 };
-  }), ...markers.map(m => ({ ...m, major: m.poi?.kind === 'landmark', priority: m.id === selected ? 30 : m.poi?.kind === 'landmark' ? 9 + m.label.length : (m.poi?.kind === 'dining' || m.poi?.kind === 'dorm') ? 6 : 1,
+  }), ...namedMarkers.map(m => ({ ...m, major: m.poi?.kind === 'landmark', priority: m.id === selected ? 30 : m.poi?.kind === 'landmark' ? 9 + m.label.length : (m.poi?.kind === 'dining' || m.poi?.kind === 'dorm') ? 6 : 1,
     minScale: m.id === selected ? 0 : m.poi?.kind === 'shop' ? 1.35 : (m.poi?.kind === 'dining' || m.poi?.kind === 'dorm') ? .48 : .8 }))];
 }
 
@@ -55,6 +57,14 @@ export function fitCampusFrame(width: number, height: number, view = CAMPUS_VIEW
 export const frameX = (f: MapFrame, x: number) => (x - f.x0) * f.scale;
 export const frameY = (f: MapFrame, z: number) => (z - f.z0) * f.scale;
 
+function drawMapLabel(ctx: CanvasRenderingContext2D, l: PlacedMapLabel) {
+  const ex = Math.max(l.x, Math.min(l.x + l.width, l.anchorX)), ey = Math.max(l.y, Math.min(l.y + l.height, l.anchorY));
+  ctx.strokeStyle = '#2a2c4a80'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(l.anchorX, l.anchorY); ctx.lineTo(ex, ey); ctx.stroke();
+  ctx.fillStyle = '#fbf6eaf0'; ctx.fillRect(l.x, l.y, l.width, l.height);
+  ctx.fillStyle = '#1d2a3a'; ctx.fillText(l.label, l.x + l.width / 2, l.y + l.height / 2);
+}
+
 /** The marker a tap means: nearest within reach, so overlapping markers still resolve to one. */
 export function pickMarker(markers: readonly MapMarker[], frame: MapFrame, px: number, py: number, reach = 24) {
   let best: MapMarker | undefined, bestD = reach;
@@ -73,6 +83,7 @@ export class CampusMinimap {
   private paths?: Path2D;
   private graphLabels: MapLabel[] = [];
   private overviewLabels: PlacedMapLabel[] = [];
+  private minimapLabelIds = new Set<string>();
   buildings: readonly MapBuilding[] = [];
   destinationMarkers: readonly MapMarker[] = [];
   private background: readonly MapPoint[] = [];
@@ -88,6 +99,7 @@ export class CampusMinimap {
     this.buildings = data.buildings;
     this.background = data.background.flat();
     this.destinationMarkers = hamasenMapMarkers([...(data.hamasenPlaces ?? []), ...(data.campusPlaces ?? [])]);
+    this.minimapLabelIds = new Set(data.minimapLabelIds);
     if (!data.base) return;
     const img = new Image(); img.src = asset(data.base.url); await img.decode();
     const [x0, z0, x1, z1] = this.bounds = data.base.bounds;
@@ -193,13 +205,7 @@ export class CampusMinimap {
     }
     ctx.font = '700 12px "Noto Sans TC",sans-serif';
     this.overviewLabels = layoutMapLabels(labels, frame, text => ctx.measureText(text).width, blocked);
-    for (const l of this.overviewLabels) {
-      const ex = Math.max(l.x, Math.min(l.x + l.width, l.anchorX)), ey = Math.max(l.y, Math.min(l.y + l.height, l.anchorY));
-      ctx.strokeStyle = '#2a2c4a80'; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(l.anchorX, l.anchorY); ctx.lineTo(ex, ey); ctx.stroke();
-      ctx.fillStyle = '#fbf6eaf0'; ctx.fillRect(l.x, l.y, l.width, l.height);
-      ctx.fillStyle = '#1d2a3a'; ctx.fillText(l.label, l.x + l.width / 2, l.y + l.height / 2);
-    }
+    for (const label of this.overviewLabels) drawMapLabel(ctx, label);
     if (goal) {
       ctx.strokeStyle = '#e9b949'; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.arc(frameX(frame, goal.x), frameY(frame, goal.z), 16, 0, Math.PI * 2); ctx.stroke();
@@ -225,12 +231,16 @@ export class CampusMinimap {
     ctx.restore();
     const frame:MapFrame={x0:foot.x-W/(2*zoom),z0:foot.z-H/(2*zoom),width:W,height:H,scale:zoom};
     drawWaterPois(ctx,frame,this.sea?.pois??[]);
+    const labels: MapLabel[] = [];
+    const blocked: LabelBox[] = [];
     ctx.save();
     ctx.font = '700 10px "Noto Sans TC",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     for (const marker of [...this.destinationMarkers, ...markers]) {
       if (!markerVisible(marker, zoom)) continue;
       const x = W / 2 + (marker.x - foot.x) * zoom, y = H / 2 + (marker.z - foot.z) * zoom;
       if (x < 8 || x > W - 8 || y < 8 || y > H - 8) continue;
+      blocked.push({ x: x - 8, y: y - 8, width: 16, height: 16, priority: 0 });
+      if (this.minimapLabelIds.has(marker.id)) labels.push({ ...marker, priority: 1, major: true });
       if (marker.kind === 'mate') { drawMateMarker(ctx, marker, x, y); continue; }
       const { color, glyph } = marker.poi ? hamasenMarkerStyle(marker.poi.category) : MARKER_STYLE[marker.kind];
       ctx.fillStyle = color; ctx.strokeStyle = '#fffdf8'; ctx.lineWidth = 1.2;
@@ -243,8 +253,19 @@ export class CampusMinimap {
       let gx = W / 2 + (goal.x - foot.x) * zoom, gy = H / 2 + (goal.z - foot.z) * zoom;
       const m = 12, out = gx < m || gy < m || gx > W - m || gy > H - m;
       gx = Math.min(W - m, Math.max(m, gx)); gy = Math.min(H - m, Math.max(m, gy));
+      blocked.push({ x: gx - 8, y: gy - 8, width: 16, height: 16, priority: 0 });
       ctx.fillStyle = '#e9b949'; ctx.strokeStyle = '#2a2c4a'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(gx, gy, out ? 6 : 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    if (labels.length) {
+      blocked.push(
+        { x: W / 2 - 10, y: H / 2 - 10, width: 20, height: 20, priority: 0 },
+        { x: W - 36, y: 8, width: 28, height: 28, priority: 0 },
+        { x: 0, y: H - 25, width: W, height: 25, priority: 0 },
+      );
+      ctx.save(); ctx.font = '700 16px "Noto Sans TC",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      for (const label of layoutMapLabels(labels, frame, text => ctx.measureText(text).width, blocked)) drawMapLabel(ctx, label);
+      ctx.restore();
     }
     drawWaterTargets(ctx,frame,this.eventPoints(),true);
     ctx.save(); ctx.translate(W / 2, H / 2); ctx.rotate(-yaw);

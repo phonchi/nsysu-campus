@@ -121,6 +121,13 @@ export class ObstacleField {
     }
   }
 
+  /** Take obstacles out again by id (things that exist for part of the day only). */
+  remove(ids: readonly string[]) {
+    const gone = new Set(ids.filter(id => this.ids.delete(id))); if (!gone.size) return;
+    for (let i = this.obstacles.length - 1; i >= 0; i--) if (gone.has(this.obstacles[i].id)) this.obstacles.splice(i, 1);
+    for (const [key, set] of this.cells) { for (const o of set) if (gone.has(o.id)) set.delete(o); if (!set.size) this.cells.delete(key); }
+  }
+
   private candidates(a: Vector3, b: Vector3, pad: number) {
     const found = new Set<Obstacle>();
     // Sample cells along the segment instead of visiting its entire diagonal bounding box.

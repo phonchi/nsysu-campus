@@ -44,7 +44,7 @@
       "sha256": "8cd8ff6f753a4e993b3d94ff459b40d68ccb3185df75ab865e8284e3ada71869",
       "aerialReview": {
         "file": "data/sources/hamasen/aerial-review.json",
-        "sha256": "a301713ccfc9fe64aa9b804e97eb55167e3b6184171f1839ce93514aadec380e"
+        "sha256": "dd434f9a5d9c4508753b3ad0e86ac43fba027d483bf0e3597ac1aaeb9107561f"
       },
       "overture": {
         "release": "2026-11-18.0",
@@ -41410,6 +41410,67 @@
         "tone": "#d0603a",
         "facadeStyle": "temple-wing",
         "schematic": true
+      },
+      {
+        "id": "hamasen-infill-a-0245",
+        "name": null,
+        "district": "hamasen",
+        "polygon": [
+          [
+            581.88,
+            385.74
+          ],
+          [
+            586.99,
+            388.87
+          ],
+          [
+            591.99,
+            380.73
+          ],
+          [
+            586.87,
+            377.6
+          ]
+        ],
+        "synthetic": true,
+        "street": "臨海二路",
+        "storeys": 2,
+        "storeysBasis": "schematic",
+        "heightM": 6.42,
+        "facade": "shophouse",
+        "roofShape": "flat",
+        "frontage": {
+          "edge": 0,
+          "roadId": "hamasen-osm-232769121",
+          "commercial": true,
+          "arcadeDepth": 2.4,
+          "cornerEdge": 3,
+          "cornerRoadId": "hamasen-osm-25356219",
+          "cornerArcadeDepth": 2.4,
+          "arcadeStyle": "flat",
+          "arcadeColumn": "square",
+          "arcadeFinish": "terrazzo"
+        },
+        "schematic": true,
+        "shopfronts": [
+          {
+            "id": "jiuse-chicken-steak",
+            "name": "九色香雞排",
+            "category": "宵夜",
+            "edge": 0,
+            "along": 3.0,
+            "width": 5.342,
+            "approach": [
+              583.042,
+              389.582
+            ],
+            "stand": [
+              585.127,
+              386.181
+            ]
+          }
+        ]
       },
       {
         "id": "hamasen-ov-ferry-view-06b0b33a-e0c5-4775-872e-6b97eecbd7b0-0",

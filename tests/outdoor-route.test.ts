@@ -87,6 +87,15 @@ describe('Hamasen–campus routes on the baked surfaces', () => {
     }
   });
 
+  it.each(['gate','hamasen-poi-gushan-ferry-pier'])('guides from %s onto the middle of the canal bridge', id => {
+    const deck = routes.anchor('hamasen-poi-ship-canal-bridge')!;
+    const path = planRoute(routes.anchor(id)!, deck, nav, routes);
+    expect(path.length).toBeGreaterThan(2);
+    expect(path.at(-1)!.distanceTo(deck)).toBeLessThan(.1);
+    // Approach along the deck, through at least one of its adjacent cycleway nodes.
+    expect(path.slice(0,-1).some(p=>Math.abs(p.z-deck.z)<.25 && Math.abs(Math.abs(p.x-deck.x)-9.52)<.02)).toBe(true);
+  });
+
   it('reaches the consulate veranda from the campus gate and from the ferry, both ways, without the tunnel from the gate', () => {
     const veranda = routes.anchor(CONSULATE)!;
     expect(veranda.y).toBeGreaterThan(20);

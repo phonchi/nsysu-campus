@@ -29,8 +29,8 @@ const EXPECTED_DORMS = [
 ] as const;
 
 describe('NSYSU on-campus dining and dormitory POIs', () => {
-  it('registers all five dining spots and seven dorm entries without disturbing the 28 Hamasen POIs', () => {
-    expect(map.hamasenPlaces).toHaveLength(28);
+  it('registers all five dining spots and seven dorm entries alongside the Hamasen POIs', () => {
+    expect(map.hamasenPlaces).toHaveLength(31);
     expect(map.campusPlaces).toHaveLength(EXPECTED_DINING.length + EXPECTED_DORMS.length);
     for (const id of [...EXPECTED_DINING, ...EXPECTED_DORMS]) {
       const card = info[id];

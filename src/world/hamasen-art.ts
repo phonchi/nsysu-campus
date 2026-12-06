@@ -76,6 +76,8 @@ const shopThemes:Record<string,ShopTheme> = {
   'macu-tea':{sign:'#b82e35',ink:'#fff2e6',trim:'#b82e35',counter:'#efe8dd',style:'counter',form:'blade',badge:'tea',accent:'#f0e3d3'},
   'lin-mama-chicken-steak':{sign:'#bf734a',ink:'#4d2420',trim:'#afaaa0',counter:'#aeb6af',style:'cart',form:'cart'},
   'ferry-haizhibing':{sign:'#b0453d',ink:'#ffe7a1',trim:'#dbae49',counter:'#6a8a99',style:'ice',form:'banner',text:'渡船頭海之冰',secondary:'海之冰',badge:'ice',accent:'#f0ca4d'},
+  // 九色香雞排 opens only at night (20:00–02:00); by day the sign hangs over a closed front. Colours are illustrative.
+  'jiuse-chicken-steak':{sign:'#b8322c',ink:'#fff1cf',trim:'#9c968c',counter:'#8f8b84',style:'counter',form:'board',text:'九色香雞排',accent:'#e7b53c'},
   'yuanfu-yakiniku-rice':{sign:'#b43f37',ink:'#fff0d9',trim:'#b8a995',counter:'#a2a9a0',style:'diner',form:'board',awning:'#9f4039',text:'元福',secondary:'香菇肉羹'},
 };
 const shopTheme=(shop:ContextShopfront)=>shopThemes[shop.id];
@@ -1490,6 +1492,16 @@ function lineHit(a:Point2,b:Point2,c:Point2,d:Point2):Point2|undefined{
 }
 
 /** Same draped terrain as the road surface, with hierarchical sidewalks/gutters, grates, markings and quay details. */
+/** 代天宮廟埕: the surveyed plaza outline (aerial-review Z04) and the lantern poles that stand just inside it.
+ * The street ground draws the poles from here and the v18 night market keeps its stalls clear of them. */
+export function templeForecourt(context:Pick<HamasenContext,'ground'>):{polygon?:Point2[];poles:Point2[]} {
+  const forecourt=(context.ground??[]).find(g=>g.kind==='plaza'&&inPolygon([488,456],g.polygon))?.polygon;
+  const forecourtCentre=forecourt&&forecourt.reduce((s,[x,z])=>[s[0]+x/forecourt.length,s[1]+z/forecourt.length],[0,0]);
+  const poles:Point2[]=forecourt&&forecourtCentre
+    ?forecourt.map(([x,z])=>{const dx=forecourtCentre[0]-x,dz=forecourtCentre[1]-z,d=Math.hypot(dx,dz)||1;return [x+dx/d*.8,z+dz/d*.8] as Point2;})
+    :[[462,448],[478,438],[496,434],[508,450],[498,468],[474,470],[458,462]];
+  return {polygon:forecourt,poles};
+}
 export function hamasenStreetGround(context:HamasenContext, roads:readonly ContextRoad[], terrain:Terrain):T.Group {
   const group=new T.Group();group.name='Hamasen street ground';group.userData.terrainSeated=true;
   const area=context.polygon,shore=context.ferryVisualGround;
@@ -1588,11 +1600,7 @@ export function hamasenStreetGround(context:HamasenContext, roads:readonly Conte
   }
   // Daitian Temple forecourt (代天宮廟埕) warm red/amber perimeter lantern posts so the plaza glows at night.
   // Poles stand just inside the surveyed plaza outline (aerial-review Z04, between the two temple wings), so no pole or string runs through a wing.
-  const forecourt=(context.ground??[]).find(g=>g.kind==='plaza'&&inPolygon([488,456],g.polygon))?.polygon;
-  const forecourtCentre=forecourt&&forecourt.reduce((s,[x,z])=>[s[0]+x/forecourt.length,s[1]+z/forecourt.length],[0,0]);
-  const templePoles:[number,number][]=forecourt&&forecourtCentre
-    ?forecourt.map(([x,z])=>{const dx=forecourtCentre[0]-x,dz=forecourtCentre[1]-z,d=Math.hypot(dx,dz)||1;return [x+dx/d*.8,z+dz/d*.8] as [number,number];})
-    :[[462,448],[478,438],[496,434],[508,450],[498,468],[474,470],[458,462]];
+  const {polygon:forecourt,poles:templePoles}=templeForecourt(context);
   for(let i=0;i<templePoles.length;i++){
     const [px,pz]=templePoles[i],py=terrain.heightAt(px,pz);
     addBox3D(px,py+2.4,pz,.12,4.8,.12,0,'#5a342e',unitCyl);

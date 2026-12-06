@@ -124,7 +124,7 @@ it('keeps both actual LODs lit and checks street-level sight lines to all named 
       }
       count++;
     }
-    expect(count).toBe(14);
+    expect(count).toBe(15);
   }finally{
     vi.unstubAllGlobals();
     for(const material of NIGHT_MATERIALS)if(!previous.has(material))NIGHT_MATERIALS.delete(material);

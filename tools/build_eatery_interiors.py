@@ -204,6 +204,8 @@ def build() -> tuple[dict, list[str]]:
     info = json.loads(INFO.read_text(encoding='utf-8'))['buildings']
     notes: list[str] = []
     wanted = {i for i, c in info.items() if i.startswith('hamasen-poi-') and c.get('kind') == 'shop'}
+    # 九色香雞排是臨街的路邊攤，客人在攤前點餐，沒有可進入的室內。
+    wanted.discard('hamasen-poi-jiuse-chicken-steak')
     wanted |= {'campus-poi-shanhai-lou', 'campus-poi-cuiheng-e-canteen', 'campus-poi-wuling-milo', 'campus-poi-louisa-coffee'}
     listed = {s[0] for s in SHOPS}
     if wanted != listed:

@@ -90,6 +90,7 @@ export class RapierController implements CharacterController {
   private groundNormal = new Vector3(0, 1, 0);
   private staticIds = new Set<string>();
   private obstacleHandles = new Set<number>();
+  private obstacleColliders = new Map<string, RAPIER.Collider>();
   private actors = new Map<string, RAPIER.Collider>();
   private actorPoses = new Map<string, string>();
   private actorHandles = new Set<number>();
@@ -148,8 +149,21 @@ export class RapierController implements CharacterController {
   addObstacles(specs: readonly Obstacle[]) {
     for (const o of specs) {
       if (this.staticIds.has(o.id)) continue;
-      this.staticIds.add(o.id); this.obstacleHandles.add(this.world.createCollider(this.obstacleDesc(o)).handle);
+      const collider = this.world.createCollider(this.obstacleDesc(o));
+      this.staticIds.add(o.id); this.obstacleHandles.add(collider.handle); this.obstacleColliders.set(o.id, collider);
     }
+    this.queryDirty |= SUPPORT_QUERIES;
+    this.flushQueries(SUPPORT_QUERIES);
+  }
+  /** Take away obstacles added with `addObstacles` (things that exist for part of the day only). The ids can be added again. */
+  removeObstacles(ids: readonly string[]) {
+    let removed = false;
+    for (const id of ids) {
+      const collider = this.obstacleColliders.get(id); if (!collider) continue;
+      this.obstacleHandles.delete(collider.handle); this.obstacleColliders.delete(id); this.staticIds.delete(id);
+      this.world.removeCollider(collider, false); removed = true;
+    }
+    if (!removed) return;
     this.queryDirty |= SUPPORT_QUERIES;
     this.flushQueries(SUPPORT_QUERIES);
   }

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { Vector3 } from 'three';
 import { bindMapGestures, bindMinimapOpen, busStopMarkers, clampFrame, contentBounds, declutterLabels, panFrame, pointAt, pointInPolygon, zoomFrame } from '../src/walk/campus-map-view';
 import { CAMPUS_VIEW, CampusMinimap, fitCampusFrame, frameX, frameY } from '../src/walk/minimap';
 import { WalkInput } from '../src/walk/input';
@@ -43,6 +44,53 @@ describe('map camera', () => {
 });
 describe('map picking and labels', () => {
   const polygon: [number, number][] = [[0, 0], [10, 0], [10, 3], [3, 3], [3, 10], [0, 10]];
+  it('draws the full bridge name on the HUD and beside the ferry and consulate on the overview', async () => {
+    const map = new CampusMinimap();
+    const frame = { x0: -50, z0: 530, width: 470, height: 360, scale: 1 };
+    const fillText = vi.fn<(text: string, x: number, y: number) => void>();
+    const methods = { fillText, font: '', measureText(s: string) {
+      const size = Number(/(\d+)px/.exec(this.font)?.[1] ?? 12);
+      return { width: s.length * size };
+    } };
+    const ctx = new Proxy(methods, {
+      get(target, key) { return Reflect.has(target, key) ? Reflect.get(target, key) : () => {}; },
+    }) as unknown as CanvasRenderingContext2D;
+    vi.stubGlobal('fetch', async (url: string) => ({ ok: true, json: async () =>
+      url.endsWith('outdoor-graph.json') ? { nodes: [], edges: [] } : campus }));
+    vi.stubGlobal('Image', class { async decode() {} });
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) });
+    vi.stubGlobal('Path2D', class {});
+    await map.load(p => p);
+    const bridge = map.destinationMarkers.find(m => m.id === 'hamasen-poi-ship-canal-bridge')!;
+    const foot = new Vector3(bridge.x, bridge.y, bridge.z);
+    map.drawOverview(ctx, frame, map.destinationMarkers, undefined, foot, 0);
+    const names = ['一號船渠景觀橋', '鼓山輪渡站', '打狗英國領事館'];
+    const calls = fillText.mock.calls.filter(([name]) => names.includes(name));
+    expect(calls.map(([name]) => name).sort()).toEqual([...names].sort());
+    for (const [i, [name, x, y]] of calls.entries()) {
+      for (const [other, ox, oy] of calls.slice(i + 1)) {
+        expect(Math.abs(x - ox) >= (name.length + other.length) * 6 + 12 || Math.abs(y - oy) >= 24).toBe(true);
+      }
+    }
+    fillText.mockClear();
+    map.draw(ctx, foot, 0, undefined, 280, 220);
+    const bridgeLabels = fillText.mock.calls.filter(([text]) => text === names[0]);
+    expect(bridgeLabels).toHaveLength(1);
+    const [, x, y] = bridgeLabels[0];
+    const halfWidth = names[0].length * 8 + 4;
+    expect(x - halfWidth).toBeGreaterThanOrEqual(0);
+    expect(x + halfWidth).toBeLessThanOrEqual(280);
+    expect(y - 10).toBeGreaterThanOrEqual(0);
+    expect(y + 10).toBeLessThanOrEqual(195); // HUD footer
+    const nearby = map.destinationMarkers.filter(m => m.label === '鼓山輪渡站' || m.id === bridge.id);
+    for (const m of nearby) {
+      const markerX = 140 + (m.x - foot.x) * 1.4, markerY = 110 + (m.z - foot.z) * 1.4;
+      expect(Math.abs(x - markerX) >= halfWidth + 8 || Math.abs(y - markerY) >= 18).toBe(true);
+    }
+    fillText.mockClear();
+    map.draw(ctx, new Vector3(0, 0, 0), 0);
+    expect(fillText.mock.calls.some(([text]) => text === names[0])).toBe(false);
+  });
   it('hits concave polygons and boundaries, but excludes cutouts and nearby empty space', () => {
     expect(pointInPolygon([1, 8], polygon)).toBe(true); expect(pointInPolygon([8, 8], polygon)).toBe(false);
     expect(pointInPolygon([3, 6], polygon)).toBe(true); expect(pointInPolygon([-1, 6], polygon)).toBe(false);

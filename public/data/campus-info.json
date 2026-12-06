@@ -1144,6 +1144,123 @@
     ]
    }
   },
+  "hamasen-poi-jiuse-chicken-steak": {
+   "name": "九色香雞排",
+   "kind": "shop",
+   "category": "宵夜",
+   "openAt": "night",
+   "summary": "晚上才開的排隊炸物攤，在捷運哈瑪星站一號出口附近。",
+   "facts": [
+    "晚上八點開攤，賣到隔天凌晨兩點。週三、週日及不定期公休。",
+    "招牌為香雞排與九層塔鹽酥雞，雞排有原味、哇沙米、麻辣、梅子等口味。",
+    "鹽酥雞和九層塔一起下鍋，炸好後一同裝袋。"
+   ],
+   "links": [
+    {
+     "label": "Holin 的九色香雞排食記",
+     "url": "https://holin168.pixnet.net/blog/post/272321384"
+    },
+    {
+     "label": "KKday 高雄美食・九色香雞排",
+     "url": "https://www.kkday.com/zh-tw/blog/58705/asia-taiwan-kaohsiung-musteat"
+    }
+   ],
+   "poi": {
+    "position": [
+     585.127,
+     386.181
+    ],
+    "approach": [
+     585.13,
+     -0.32,
+     386.18
+    ],
+    "labelHeight": 4.5,
+    "street": "臨海二路",
+    "buildingIds": [
+     "hamasen-infill-a-0245"
+    ]
+   }
+  },
+  "hamasen-poi-ship-canal-bridge": {
+   "name": "一號船渠景觀橋",
+   "kind": "landmark",
+   "category": "地標・景觀橋",
+   "summary": "從鼓山輪渡站旁走上景觀橋，過了一號船渠就是哨船頭。",
+   "facts": [
+    "橋長約兩百公尺，供行人與自行車通行。",
+    "過橋後沿哨船頭往西子灣走，沿途可望見港口。",
+    "入夜後，橋面兩側的魚骨造型燈映在水面上。"
+   ],
+   "links": [
+    {
+     "label": "高雄市政府新聞局・一號船渠景觀橋",
+     "url": "https://kcginfo.kcg.gov.tw/Publish_Content.aspx?chapt=6216&n=A22859B204186560&s=C7F7E96EC2F8F64E&sms=6A6B57F5FE966020&sort=1"
+    },
+    {
+     "label": "鼓山區公所・一號船渠景觀橋樑",
+     "url": "https://gushan.kcg.gov.tw/cp.aspx?n=2CAE271F93EE3072"
+    }
+   ],
+   "poi": {
+    "position": [
+     321.43,
+     687.34
+    ],
+    "approach": [
+     330.95,
+     1.88,
+     687.22
+    ],
+    "labelHeight": 5.5,
+    "street": "一號船渠",
+    "buildingIds": []
+   }
+  },
+  "hamasen-poi-temple-night-market": {
+   "name": "哈瑪星代天宮廟口夜市",
+   "kind": "landmark",
+   "category": "地標・夜市",
+   "summary": "入夜後，代天宮前的廣場聚起小吃攤。",
+   "facts": [
+    "廟口有哈瑪星臭豆腐、黑旗魚丸和汕頭麵。",
+    "賣麵線羹與烤黑輪的老攤從一九五三年開業至今。",
+    "這攤約下午四點到晚上十一點營業，各攤時間以現場為準。"
+   ],
+   "links": [
+    {
+     "label": "鏡週刊・代天宮廟口小吃",
+     "url": "https://www.mirrormedia.mg/story/20260122food001"
+    },
+    {
+     "label": "食尚玩家・哈瑪星老攤",
+     "url": "https://supertaste.tvbs.com.tw/food/311307"
+    },
+    {
+     "label": "維基百科・高雄代天宮",
+     "url": "https://zh.wikipedia.org/zh-tw/%E9%AB%98%E9%9B%84%E4%BB%A3%E5%A4%A9%E5%AE%AE"
+    },
+    {
+     "label": "東森旅遊雲・哈瑪星廟口",
+     "url": "https://travel.ettoday.net/article/1029135.htm"
+    }
+   ],
+   "openAt": "night",
+   "poi": {
+    "position": [
+     488,
+     456
+    ],
+    "approach": [
+     488,
+     -0.33,
+     456
+    ],
+    "labelHeight": 3.5,
+    "street": "鼓波街",
+    "buildingIds": []
+   }
+  },
   "campus-poi-shanhai-lou": {
    "name": "山海樓饗食廣場",
    "kind": "dining",

@@ -11,6 +11,8 @@ import {seatApproach,withinSeatApproach,type Seat} from '../world/seats';
 import {Amenities,LifeLog} from './amenities';
 import {propPoints,entranceBenchPoints,storySeatPoints,interiorPoints,roomChairPoints,diningPoints,libraryDeskPoints,LIFE_ENTRIES,type RoomChair} from './amenity-points';
 import {createAmenityScreen,lifePanelHtml} from './amenity-ui';
+import {NightMarket,nightLifeEntries,nightSites} from '../world/night-market';
+import {templeForecourt} from '../world/hamasen-art';
 import {EateryInteriors,EATERY_SEAT_ENTRY,eateryOrderEntry} from './eatery-interiors';
 import {parseEateries,eateryCollision,disposeEateryShared,type EaterySpec} from '../world/eatery-rooms';
 import type {InteriorLayout} from '../world/science-interiors';
@@ -260,7 +262,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   let spotField: QuestSpotField | undefined;
   let rhythm:RhythmPerformance|undefined,rhythmOwner:string|undefined,movementRequested=false,playerMoved=false;
   let campusEvents: CampusEventEngine | undefined, eventStorage: EventCompletionStorage | undefined, eventCommitted: ReturnType<CampusEventEngine['snapshot']> | undefined, miniGameActive=false;
-  let amenities: Amenities | undefined, stopLifeSync: (() => void) | undefined;
+  let amenities: Amenities | undefined, stopLifeSync: (() => void) | undefined, nightMarket: NightMarket | undefined;
   // v17 W4 餐廳室內: schematic rooms under the hill; `eateries.active` is derived from the player's position.
   let eateries: EateryInteriors | undefined, eaterySpecs: EaterySpec[] = [];
   let quests: (QuestEngine & QuestPresentationEngine) | undefined, notebook: JournalView | undefined, npcDefinitions: NpcData | undefined, storageNotice = '';
@@ -1370,7 +1372,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   function close() {
     cancelPendingParty();
     party?.dispose(); party = undefined;
-    clearPassenger();stopLifeSync?.();v12?.dispose();eateries?.dispose();disposeEateryShared();gestures.dispose();alive = false; stopLoadingTips(); campusUi?.dispose(); clearTimeout(statusTimer); cancelAnimationFrame(frameId);
+    clearPassenger();stopLifeSync?.();nightMarket?.dispose();v12?.dispose();eateries?.dispose();disposeEateryShared();gestures.dispose();alive = false; stopLoadingTips(); campusUi?.dispose(); clearTimeout(statusTimer); cancelAnimationFrame(frameId);
     characterQa.dispose(); input.dispose(); window.removeEventListener('keydown',captureRhythmKey,{capture:true});document.removeEventListener('visibilitychange', soundVisibility); window.removeEventListener('campus-storage-error',storageFailed); window.removeEventListener('resize', resize); orbit.dispose(); navigation?.dispose();
     eventQueue.clear(); npcs?.releaseAllBorrowed(); eventInvite.remove();
     encounterScene.dispose();
@@ -1461,6 +1463,21 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       moved:()=>{clearAuto(true);autoFollow=false;pendingDestination=undefined;input.release();selectedInteraction=undefined;party?.markDiscontinuity();rig.snap(physics.position);rig.protect();},
       face:yaw=>{rig.yaw=yaw;avatar.face(yaw);},register:(group,points)=>amenities?.register(group,points),unregister:group=>amenities?.unregister(group)});
     amenities.declare([EATERY_SEAT_ENTRY,...eaterySpecs.map(eateryOrderEntry)]);
+  }
+  // v18 夜間: the temple forecourt market and the night-only street carts. Made on entering the night, released on leaving it.
+  if(structure.context.hamasen){
+    const sites=nightSites({forecourt:templeForecourt(structure.context.hamasen),buildings:[...structure.context.background,...structure.context.landmarks],cards:campusInfo?.buildings??{}});
+    nightMarket=new NightMarket(sites,{root:scene,ground:(x,z)=>terrainRef?terrainRef.heightAt(x,z):-.055,
+      addObstacles:specs=>{physics.addObstacles(specs);obstacleField.add(specs);},removeObstacles:ids=>{physics.removeObstacles(ids);obstacleField.remove(ids);},
+      register:(group,points)=>amenities?.register(group,points),unregister:group=>amenities?.unregister(group),prepare:toonify});
+    amenities.declare(nightLifeEntries(sites));
+  }
+  /** Every way the time of day changes (N, the menu, a quest, the photo task) ends here: the frame compares the preset. */
+  function syncNightMarket(){
+    if(!nightMarket||!terrainRef||!nightMarket.sync(sky.preset)||!nightMarket.active)return;
+    // A cart may have appeared where the player stands: step out to the free spot in front of it.
+    const foot=physics.position,out=nightMarket.blockedAt(foot.x,foot.z);
+    if(out&&!bike.riding&&!passenger.carried&&Math.abs(foot.y-terrainRef.heightAt(out[0],out[1]))<2.5&&physics.safeTeleport(new T.Vector3(out[0],foot.y,out[1]),2)){rig.snap(physics.position);rig.protect();party?.markDiscontinuity();}
   }
   const freeSeatId=()=>eventPose.target?.startsWith('seat:')?eventPose.target.slice(5):undefined;
   /** Points that exist once the world and the story zones are loaded. Placed props register when their models arrive. */
@@ -2175,6 +2192,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     // Resize the drawing buffer before submitting this frame's draw commands.
     quality.frame(rawDt, time);
     renderer.info.reset();
+    syncNightMarket();
     previous.copy(physics.position); direction.set(0, 0, 0); jumped = false;
     guide.update();
     if(wasBlocking&&!director?.blocking)rig.protect();
@@ -2501,6 +2519,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     qaHide: (prefix: string, hidden = true) => { if (!QA) return 0; let n = 0; scene.traverse(o => { if (o.name.startsWith(prefix)) { o.visible = !hidden; n++; } }); return n; },
     get photo() { return { active: photo.active, yaw: photo.yaw, pitch: photo.pitch, goal: host.querySelector('.photo-goal:not([hidden])')?.textContent ?? null, sun: sky.sunDir.toArray() }; },
     get eatery() { return {rooms:eaterySpecs.length,active:eateries?.active?.id,space:eateries?.space,shown:scene.children.filter(o=>o.name.startsWith('Eatery ')).length}; },
+    get nightMarket() { return nightMarket?{...nightMarket.stats(),stalls:nightMarket.sites.flatMap(s=>s.stalls.map(c=>({site:s.id,id:c.id,name:c.name,x:c.x,z:c.z,yaw:c.yaw,stand:c.stand}))),banner:nightMarket.sites.find(s=>s.banner)?.banner}:undefined; },
     get amenities() { return {counts:amenities?.counts(),groups:Object.fromEntries((amenities?.groupIds()??[]).map(id=>[id,amenities!.points(id).length])),freeSitting:!!amenities?.freeSitting,life:amenities?.log.snapshot()}; },
     get campusEvents() { return {seated:eventPose.sitting,rhythm:rhythm?.round.sample(),activity:campusEvents?.activity,progress:campusEvents?.snapshot(),commandsPending:eventQueue.busy}; },
     get game() { return { quiz: quiz?.open ?? false, chase: chase.active, timer: host.querySelector('.q-timer:not([hidden])')?.textContent ?? null, monkey: npcs?.get('m3-thief')?.position.toArray() }; },
