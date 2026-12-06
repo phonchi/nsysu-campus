@@ -1,0 +1,96 @@
+{
+ "card": {
+  "name": "中山大學登山步道（情人道、萬里長城）",
+  "kind": "landmark",
+  "category": "登山步道",
+  "summary": "從情人道走上萬里長城，沿著校界山壁健行。",
+  "facts": [
+   "中山大學曾帶新生走過萬里長城，認識校園生態。",
+   "遇到獼猴請收好食物，在遠處觀察。",
+   "校界圍籬為示意，請在柵門前折返。"
+  ],
+  "links": [
+   {"label": "開放街圖・情人道", "url": "https://www.openstreetmap.org/way/1000206349"},
+   {"label": "開放街圖・萬里長城路", "url": "https://www.openstreetmap.org/way/263083090"},
+   {"label": "中山大學・新生環校健行紀錄", "url": "https://www.nsysu.edu.tw/p/404-1000-14192.php?Lang=zh-tw"},
+   {"label": "國家自然公園管理處・壽山遊憩須知", "url": "https://www.nnp.gov.tw/ch/titlelist/recreation-guidelines/244"}
+  ],
+  "poi": {
+   "position": [303.75, -232.39],
+   "labelHeight": 3.5,
+   "street": "中山大學後山",
+   "buildingIds": []
+  }
+ },
+ "signs": [
+  {
+   "id": "east-entry",
+   "title": "情人道入口",
+   "body": "從這裡沿情人道走，可接上萬里長城。",
+   "sources": [
+    {"title": "開放街圖・情人道", "url": "https://www.openstreetmap.org/way/1000206349"},
+    {"title": "開放街圖・萬里長城路", "url": "https://www.openstreetmap.org/way/263083090"}
+   ]
+  },
+  {
+   "id": "west-entry",
+   "title": "萬里長城入口",
+   "body": "沿萬里長城可走回情人道。請留在校園這一側。",
+   "sources": [
+    {"title": "開放街圖・萬里長城路", "url": "https://www.openstreetmap.org/way/263083090"},
+    {"title": "中山大學・新生環校健行紀錄", "url": "https://www.nsysu.edu.tw/p/404-1000-14192.php?Lang=zh-tw"}
+   ]
+  },
+  {
+   "id": "macaque",
+   "title": "臺灣獼猴",
+   "body": "看看猴群裡誰在幫誰理毛。親子和同伴會互相理毛，維繫感情。",
+   "sources": [
+    {"title": "壽山國家自然公園・臺灣獼猴", "url": "https://ws.moi.gov.tw/001/Upload/443/ebook/ebook_167331/pdf/full.pdf#page=179"}
+   ]
+  },
+  {
+   "id": "limestone",
+   "title": "珊瑚礁石灰岩",
+   "body": "壽山的礁岩曾在海裡。地層隆起後，珊瑚礁石灰岩露出海面。",
+   "sources": [
+    {"title": "國家公園署・柴山的石灰岩地形", "url": "https://www.taiwan.nps.gov.tw/home/zh-tw/topic/18526.html"}
+   ]
+  },
+  {
+   "id": "forest",
+   "title": "壽山林相",
+   "body": "研究人員在壽山記錄樹木。礁岩陡坡上常見雀榕，土層較厚的緩坡上則常見稜果榕。",
+   "sources": [
+    {"title": "臺灣森林動態樣區研究成果平台・壽山", "url": "https://www.fdps.tw/sites/shoushan"}
+   ]
+  },
+  {
+   "id": "boundary",
+   "title": "萬里長城的由來",
+   "body": "山壁隔開校地與國有土地。中山大學的新生健行紀錄說，這段步道因此得名「萬里長城」。",
+   "sources": [
+    {"title": "中山大學・新生環校健行紀錄", "url": "https://www.nsysu.edu.tw/p/404-1000-14192.php?Lang=zh-tw"}
+   ]
+  },
+  {
+   "id": "no-feeding",
+   "title": "請勿餵食",
+   "body": "請把食物收進背包，拉好拉鍊。鼓山區禁止接觸或餵食臺灣獼猴。",
+   "sources": [
+    {"title": "國家自然公園管理處・壽山遊憩須知", "url": "https://www.nnp.gov.tw/ch/titlelist/recreation-guidelines/244"},
+    {"title": "高雄市野生動物保育自治條例", "url": "https://outlaw.kcg.gov.tw/LawContent.aspx?id=GL000544"},
+    {"title": "國家公園署・壽山獼猴保育提醒", "url": "https://www.nps.gov.tw/ch/titlelist/parknews/2544"}
+   ]
+  },
+  {
+   "id": "gate",
+   "title": "校界・前方軍事管制區　請勿進入",
+   "body": "校界圍籬為示意。請在柵門前折返。",
+   "sources": [
+    {"title": "中山大學・新生環校健行紀錄", "url": "https://www.nsysu.edu.tw/p/404-1000-14192.php?Lang=zh-tw"},
+    {"title": "國家自然公園管理處・壽山遊憩須知", "url": "https://www.nnp.gov.tw/ch/titlelist/recreation-guidelines/244"}
+   ]
+  }
+ ]
+}

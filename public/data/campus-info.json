@@ -1261,6 +1261,49 @@
     "buildingIds": []
    }
   },
+  "backhill-trail": {
+   "name": "中山大學登山步道（情人道、萬里長城）",
+   "kind": "landmark",
+   "category": "登山步道",
+   "summary": "從情人道走上萬里長城，沿著校界山壁健行。",
+   "facts": [
+    "中山大學曾帶新生走過萬里長城，認識校園生態。",
+    "遇到獼猴請收好食物，在遠處觀察。",
+    "校界圍籬為示意，請在柵門前折返。"
+   ],
+   "links": [
+    {
+     "label": "開放街圖・情人道",
+     "url": "https://www.openstreetmap.org/way/1000206349"
+    },
+    {
+     "label": "開放街圖・萬里長城路",
+     "url": "https://www.openstreetmap.org/way/263083090"
+    },
+    {
+     "label": "中山大學・新生環校健行紀錄",
+     "url": "https://www.nsysu.edu.tw/p/404-1000-14192.php?Lang=zh-tw"
+    },
+    {
+     "label": "國家自然公園管理處・壽山遊憩須知",
+     "url": "https://www.nnp.gov.tw/ch/titlelist/recreation-guidelines/244"
+    }
+   ],
+   "poi": {
+    "position": [
+     303.75,
+     -232.39
+    ],
+    "labelHeight": 3.5,
+    "street": "中山大學後山",
+    "buildingIds": [],
+    "approach": [
+     303.75,
+     52.78,
+     -232.39
+    ]
+   }
+  },
   "campus-poi-shanhai-lou": {
    "name": "山海樓饗食廣場",
    "kind": "dining",

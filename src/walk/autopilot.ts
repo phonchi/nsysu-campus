@@ -4,8 +4,12 @@ import type { OutdoorRoutes } from './route';
 /** Indoor/core navmesh queries (Recast). */
 export interface NavQuery { findPath(from: Vector3, to: Vector3): Vector3[] }
 
+// The northernmost point of the mapped Hamasen district is z=146. The backhill
+// trailhead lies east of the portal as well, but on the campus side of the hill.
+const onHamasenSide = (p: Vector3, eastX: number) => p.x >= eastX && p.z >= 146;
+
 export function crossesHamasenHandoff(from: Vector3, to: Vector3, eastX: number | undefined) {
-  return eastX !== undefined && (from.x < eastX) !== (to.x < eastX);
+  return eastX !== undefined && onHamasenSide(from, eastX) !== onHamasenSide(to, eastX);
 }
 
 /** Cross the bore on Recast. At the arcade the campus outdoor network can take
@@ -31,11 +35,11 @@ export function planRoute(from: Vector3, to: Vector3, nav?: NavQuery, routes?: O
   // Straight shortcut only when close and nothing solid stands in between.
   if (Math.hypot(to.x - from.x, to.z - from.z) < 30 && Math.abs(to.y - from.y) < 1.5 && (!clear || clear(from, to))) return [from.clone(), to.clone()];
   const east = routes?.anchor('hamasen-east-link');
-  if (routes && east && to.x >= east.x) {
+  if (routes && east && onHamasenSide(to, east.x)) {
     // The portal is a few metres wide. A clear step to the handoff also counts
     // as being on its street side when a replan starts just inside its X line.
     const atPortal = from.distanceToSquared(east) < 12 ** 2 && (!clear || clear(from, east));
-    if (from.x >= east.x || atPortal) {
+    if (onHamasenSide(from, east.x) || atPortal) {
       const street = routes.path(from, to);
       if (street.length) return street;
       const fromPortal = atPortal ? routes.path(east, to) : [];
@@ -45,12 +49,19 @@ export function planRoute(from: Vector3, to: Vector3, nav?: NavQuery, routes?: O
   }
   if (routes && east && crossesHamasenHandoff(from, to, east.x)) {
     if (!nav) return [];
-    const outbound = to.x >= east.x;
+    const outbound = onHamasenSide(to, east.x);
     const campus = tunnelLeg(outbound ? from : to, east, outbound, nav, routes);
     if (!campus.length) return [];
     const street = outbound ? routes.path(east, to) : routes.path(from, east);
     if (!street.length) return [];
     return outbound ? [...campus, ...street] : [...street, ...campus];
+  }
+  // On the mountain the trail card follows the mapped footpath, including its
+  // switchbacks. A straight Recast corridor across the grass can skip them.
+  const trailhead = routes?.anchor('backhill-trail');
+  if (routes && trailhead && trailhead.distanceToSquared(to) < .25 && routes.nearest(from, 12) !== -1) {
+    const trail = routes.path(from, to);
+    if (trail.length) return trail;
   }
   const direct = nav?.findPath(from, to) ?? [];
   if (direct.length) return direct;

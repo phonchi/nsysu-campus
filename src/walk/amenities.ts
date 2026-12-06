@@ -1,16 +1,20 @@
-/** v17 生活互動：坐下、借書／看書、用電腦、點餐。
+/** v17 生活互動：坐下、借書／看書、用電腦、點餐；v19 加上步道與自然（觀察獼猴、讀解說牌）。
  * No DOM and no scene objects here: the runtime supplies ports, so the rules can be checked with fixtures.
  * Interaction points live in groups that can be registered and removed while the game runs (W4 interiors). */
 import { Vector3 } from 'three';
 import type { SeatSpec } from '../world/seats';
 
-export type AmenityKind = 'sit' | 'book' | 'computer' | 'order';
+export type AmenityKind = 'sit' | 'book' | 'computer' | 'order' | 'nature';
 export const AMENITY_KINDS: readonly { kind: AmenityKind; title: string }[] = [
-  { kind: 'sit', title: '坐下' }, { kind: 'book', title: '借書／看書' }, { kind: 'computer', title: '用電腦' }, { kind: 'order', title: '點餐／買東西' },
+  { kind: 'sit', title: '坐下' }, { kind: 'book', title: '借書／看書' }, { kind: 'computer', title: '用電腦' }, { kind: 'order', title: '點餐／買東西' }, { kind: 'nature', title: '步道與自然' },
 ];
+/** Kinds whose 生活圖鑑 group is left out while it has no row (v19: the save and the four v17 groups stay as they were). */
+const OPTIONAL_KINDS: readonly AmenityKind[] = ['nature'];
 /** One row of the 生活圖鑑. `id` is what the save stores, so it must stay the same between sessions. */
 export interface LifeEntry { id: string; kind: AmenityKind; title: string }
-export interface AmenityScreen { title: string; pages: readonly { title: string; lines: readonly string[] }[] }
+export interface AmenityLink { label: string; url: string }
+/** `sourced`: the text is quoted from public sources (a trail sign), so the screen is not marked 示意 and lists every source as a link. */
+export interface AmenityScreen { title: string; sourced?: boolean; pages: readonly { title: string; lines: readonly string[]; links?: readonly AmenityLink[] }[] }
 export interface AmenityPoint {
   /** Unique inside its group. Never saved, so index-based ids are fine. */
   id: string;
@@ -46,7 +50,7 @@ export interface AmenitySeats {
   get(id: string): { id: string; foot: Vector3; spec: SeatSpec } | undefined;
   available(id: string, owner: string): boolean;
 }
-export interface AmenityScreenView { title: string; page: string; lines: readonly string[]; index: number; count: number; seated: boolean }
+export interface AmenityScreenView { title: string; page: string; lines: readonly string[]; index: number; count: number; seated: boolean; links?: readonly AmenityLink[]; sourced?: boolean }
 export interface AmenityPorts {
   say(text: string, ms?: number): void;
   /** Seat occupancy shared with the NPCs; undefined while the campus characters are not loaded. */
@@ -123,7 +127,7 @@ export class LifeLog {
 
 /** Largest reach a point may ask for; a larger one is refused at registration. */
 export const MAX_RADIUS = 64;
-const CELL = 8, PRIORITY: Record<AmenityKind, number> = { order: 48, book: 47, computer: 46, sit: 44 };
+const CELL = 8, PRIORITY: Record<AmenityKind, number> = { order: 48, book: 47, computer: 46, sit: 44, nature: 42 };
 const key = (x: number, z: number) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
 /** Inside a polygon, or within `slack` metres of its outline (someone standing in the doorway). */
 function within(x: number, z: number, polygon: readonly (readonly [number, number])[], slack: number) {
@@ -192,13 +196,14 @@ export class Amenities {
   /** 生活圖鑑 rows that should be listed even while their points are not registered. */
   declare(entries: readonly LifeEntry[]) { for (const e of entries) if (e?.id && !this.entries.has(e.id)) this.entries.set(e.id, { id: e.id, kind: e.kind, title: e.title }); }
   /** Points per kind, for reports and QA. */
-  counts() { const out: Record<AmenityKind, number> = { sit: 0, book: 0, computer: 0, order: 0 }; for (const g of this.groups.values()) for (const p of g) out[p.point.kind]++; return out; }
+  counts() { const out: Record<AmenityKind, number> = { sit: 0, book: 0, computer: 0, order: 0, nature: 0 }; for (const g of this.groups.values()) for (const p of g) out[p.point.kind]++; return out; }
   groupIds() { return [...this.groups.keys()]; }
   points(groupId: string) { return (this.groups.get(groupId) ?? []).map(p => p.point); }
 
   // ---- 生活圖鑑 --------------------------------------------------------------------------------------------
   catalog() {
-    return AMENITY_KINDS.map(({ kind, title }) => ({ kind, title, entries: [...this.entries.values()].filter(e => e.kind === kind).map(e => ({ ...e, at: this.log.at(e.id) })) }));
+    return AMENITY_KINDS.map(({ kind, title }) => ({ kind, title, entries: [...this.entries.values()].filter(e => e.kind === kind).map(e => ({ ...e, at: this.log.at(e.id) })) }))
+      .filter(g => g.entries.length > 0 || !OPTIONAL_KINDS.includes(g.kind));
   }
   private record(entry: LifeEntry) { if (this.log.mark(entry.id)) { this.declare([entry]); this.ports.logged?.(entry); return true; } return false; }
 
@@ -217,7 +222,7 @@ export class Amenities {
       const distance = Math.hypot(foot.x - p.x, foot.z - p.z); if (distance > p.radius) continue;
       // A point inside a room is used from that room (or its doorway), never through the wall.
       if (p.point.room && !within(foot.x, foot.z, p.point.room, ROOM_SLACK)) continue;
-      const slot = p.point.kind === 'order' ? `order:${p.point.entry.id}` : p.seatId ? `${p.point.kind}:seat` : `${p.point.kind}:${p.point.entry.id}`;
+      const slot = p.point.kind === 'order' || p.point.kind === 'nature' ? `${p.point.kind}:${p.point.entry.id}` : p.seatId ? `${p.point.kind}:seat` : `${p.point.kind}:${p.point.entry.id}`;
       const current = best.get(slot); if (current && current.distance <= distance) continue;
       let point: Vector3;
       if (p.seatId) {
@@ -251,6 +256,13 @@ export class Amenities {
   private use(p: Placed) {
     if (this.ports.riding?.()) { this.ports.say('先下車，再過來。', 2500); return; }
     if (p.seatId) { this.sit(p); return; }
+    // 觀察、閱讀: looking only, so no gesture; the point's own sentence (or its `items`, one per press) is what is said.
+    // A sign opens its text as a standing screen, which closes when the reader walks off.
+    if (p.point.kind === 'nature') {
+      if (p.point.screen) { this.page = this.standing === p ? this.page + 1 : 0; this.standing = p; this.showScreen(p, false); this.ports.cue?.('pop'); this.finish(p.point.entry, p.point.text ?? `讀了「${p.point.screen.title}」。`); }
+      else this.act(p, p.point.entry, p.point.text ?? '{item}', p.point.items);
+      return;
+    }
     if (p.point.screen) { this.page = this.standing === p ? this.page + 1 : 0; this.standing = p; this.showScreen(p, false); this.ports.gesture?.('wave'); this.ports.cue?.('pop'); this.finish(p.point.entry, p.point.text ?? `打開${p.point.screen.title}。（示意）`); return; }
     this.ports.gesture?.(p.point.kind === 'order' ? 'thumbsUp' : 'bow');
     this.act(p, p.point.entry, p.point.text ?? (p.point.kind === 'order' ? '買了{item}。（示意）' : '借到{item}。（示意）'), p.point.items);
@@ -302,7 +314,7 @@ export class Amenities {
   private showScreen(p: Placed, seated: boolean) {
     const screen = p.point.screen; if (!screen?.pages.length) return;
     const page = screen.pages[this.page % screen.pages.length];
-    this.ports.screen?.({ title: screen.title, page: page.title, lines: page.lines, index: this.page % screen.pages.length, count: screen.pages.length, seated });
+    this.ports.screen?.({ title: screen.title, page: page.title, lines: page.lines, index: this.page % screen.pages.length, count: screen.pages.length, seated, links: page.links, sourced: screen.sourced });
   }
   private closeScreen() { this.standing = undefined; this.ports.screen?.(undefined); }
 }

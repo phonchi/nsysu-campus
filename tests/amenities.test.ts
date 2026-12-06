@@ -107,10 +107,10 @@ it('register / unregister at run time: rows, seats and 圖鑑 entries follow the
   expect(h.amenities.unregister('w4:noodle-shop')).toBe(true); // removing the room stands the player up
   expect(h.pose.requested).toBe(false); h.frame(); expect(h.pose.sitting).toBe(false);
   expect(h.rows()).toEqual([]); expect(h.registry.get('amenity:w4:noodle-shop/s1')).toBeUndefined(); expect(h.amenities.unregister('w4:noodle-shop')).toBe(false);
-  expect(h.amenities.counts()).toEqual({ sit: 0, book: 0, computer: 0, order: 0 });
+  expect(h.amenities.counts()).toEqual({ sit: 0, book: 0, computer: 0, order: 0, nature: 0 });
   // The entry stays listed and done; registering again replaces the group instead of doubling it.
   expect(h.amenities.catalog().find(g => g.kind === 'order')!.entries).toEqual([{ ...noodle, at: 1000 }]);
-  h.amenities.register('w4:noodle-shop', points); h.amenities.register('w4:noodle-shop', points); expect(h.amenities.counts()).toEqual({ sit: 1, book: 0, computer: 0, order: 1 });
+  h.amenities.register('w4:noodle-shop', points); h.amenities.register('w4:noodle-shop', points); expect(h.amenities.counts()).toEqual({ sit: 1, book: 0, computer: 0, order: 1, nature: 0 });
   expect(h.amenities.register('bad', [{ ...points[1], id: '' }, { ...points[1], position: [NaN, 0] }, points[1], points[1]])).toBe(1);
   // Seats registered before the registry exists are added once it does (the campus characters load later).
   let registry: SeatRegistry | undefined;

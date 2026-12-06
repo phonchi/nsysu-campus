@@ -1,7 +1,7 @@
 {
   "status": "ready",
   "scope": "campus-science-engineering-v2",
-  "createdAt": "2026-12-06T02:45:56.599Z",
+  "createdAt": "2026-12-06T04:03:14.955Z",
   "agent": {
     "radius": 0.28,
     "height": 1.7
@@ -70,7 +70,7 @@
     "src/world/tunnel-surface.ts": "b455b79561c897e030ef4b0fb08affeb80216e628cc45545a1a561803491cf03",
     "tests/world-fixture.ts": "afa77556659b9020149c8c6c3591da348d6036ac4c2ead4406755f1cf6fb06e7",
     "src/world/placement-policy.ts": "5364a5c4b8a2aa8c0d425a111743712ae23e67255c3bbc6d66a4806eba245ce6",
-    "src/walk-art.ts": "428eac706f6c9600cd1457a99967b7656748b5d413ca811e50670b0b36efca10",
+    "src/walk-art.ts": "3ecd2d4d23843c45dcc3c08a02c44302eaa6662d331b80d590babdc0fb4fbc2c",
     "src/world/hamasen-art.ts": "66e530cba7ff0e9bd0bdcaeb373f24a4d111f37aae65948fa2de8623ed0958b9",
     "src/world/ferry-front.ts": "8b0b30dc8d4164ff7b521987ac168247c5e4ae5d01570fc797b8bbdaf3a27f67",
     "src/world/shaochuan.ts": "026c2bc9a2e914f187a86d39fef25f66102fcc703021e35d82f8886085e7dc19",

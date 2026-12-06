@@ -11,6 +11,7 @@ import { buildRoadLayers, buildCrosswalkGeometry, roadRibbon } from './world/roa
 import type { CampusStructure, ContextRoad, Point2 } from './walk-types';
 import { carriagewayLine, corridorOf, kerbOffset } from './world/hamasen-corridor';
 import { buildTrees, familyFor, assignTreeYaw, filterTreeSpots, type TreeBore, type TreeSpot } from './render/foliage';
+import { overlappingTrailTrees } from './world/backhill-vegetation';
 import { groundMask, lawnMaterial, setLawnMask } from './render/ground';
 import { seaMaterial } from './render/sea';
 import type { Obstacle, SupportAt } from './walk/obstacles';
@@ -317,8 +318,10 @@ export function decorateCampus(world:WalkWorld,structure:CampusStructure,terrain
  const treeSeat=terrainSeatAt(structure,lift),worldSpots=sourceSpots.map(t=>({...t,y:t.y+(t.f==='hill'?0:treeSeat(t.x,t.z))}));
  const spots=filterTreeSpots(worldSpots,(world.display.userData.treeBores??[]) as TreeBore[],terrain?(x,z)=>terrain.surfaceAt(x,z):undefined);
  spots.push(...scienceCourtyard(world,art));
- const treeGroup=buildTrees(spots,leafDensity??(mobile?.5:1));treeGroup.userData.terrainSeated=true;art.add(treeGroup);
- art.userData.treeFiltering={before:sourceSpots.length,after:spots.length,removed:worldSpots.filter(t=>!spots.includes(t)).map(t=>({x:t.x,y:t.y,z:t.z,f:t.f,s:t.s,yaw:t.yaw}))};
+ const trailOverlaps=overlappingTrailTrees(spots,structure.context.roads);
+ const treeGroup=buildTrees(spots,leafDensity??(mobile?.5:1),true,320,trailOverlaps);treeGroup.userData.terrainSeated=true;art.add(treeGroup);
+ const retained=new Set(spots.filter(t=>!trailOverlaps.has(t)));
+ art.userData.treeFiltering={before:sourceSpots.length,after:retained.size,removed:worldSpots.filter(t=>!retained.has(t)).map(t=>({x:t.x,y:t.y,z:t.z,f:t.f,s:t.s,yaw:t.yaw}))};
  const crownMats=PALETTE.trees.map(c=>solid(c,.9,{flatShading:true,vertexColors:true}));
  instances(art,trunkGeo,solid(PALETTE.trunk),trunkPieces,'Tree trunks');
  // Per-tree tint so neighbouring crowns of one colour still differ (art-direction-v3 foliage.1–6).

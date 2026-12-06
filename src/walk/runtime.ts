@@ -12,6 +12,9 @@ import {Amenities,LifeLog} from './amenities';
 import {propPoints,entranceBenchPoints,storySeatPoints,interiorPoints,roomChairPoints,diningPoints,libraryDeskPoints,LIFE_ENTRIES,type RoomChair} from './amenity-points';
 import {createAmenityScreen,lifePanelHtml} from './amenity-ui';
 import {NightMarket,nightLifeEntries,nightSites} from '../world/night-market';
+import {BackhillTrail} from '../world/backhill-trail';
+import {MacaqueTroops,MACAQUE,MACAQUE_ENTRY,backhillTrailLines,planMacaqueTroops} from '../world/macaque-troops';
+import {READING_GROUP,readingEntries,readingPoints} from './backhill-life';
 import {templeForecourt} from '../world/hamasen-art';
 import {EateryInteriors,EATERY_SEAT_ENTRY,eateryOrderEntry} from './eatery-interiors';
 import {parseEateries,eateryCollision,disposeEateryShared,type EaterySpec} from '../world/eatery-rooms';
@@ -262,7 +265,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   let spotField: QuestSpotField | undefined;
   let rhythm:RhythmPerformance|undefined,rhythmOwner:string|undefined,movementRequested=false,playerMoved=false;
   let campusEvents: CampusEventEngine | undefined, eventStorage: EventCompletionStorage | undefined, eventCommitted: ReturnType<CampusEventEngine['snapshot']> | undefined, miniGameActive=false;
-  let amenities: Amenities | undefined, stopLifeSync: (() => void) | undefined, nightMarket: NightMarket | undefined;
+  let amenities: Amenities | undefined, stopLifeSync: (() => void) | undefined, nightMarket: NightMarket | undefined, backhill: BackhillTrail | undefined, macaques: MacaqueTroops | undefined;
   // v17 W4 餐廳室內: schematic rooms under the hill; `eateries.active` is derived from the player's position.
   let eateries: EateryInteriors | undefined, eaterySpecs: EaterySpec[] = [];
   let quests: (QuestEngine & QuestPresentationEngine) | undefined, notebook: JournalView | undefined, npcDefinitions: NpcData | undefined, storageNotice = '';
@@ -385,6 +388,8 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       world.display.userData.hamasenTunnelProfile=profile;
     }
     decorateCampus(world, structure, terrain, TIERS[tier].detail.leaf);
+    // v19 後山步道: signs, the boundary fence and gate, trail-side planting. Static; toonified with the rest of the display.
+    try{backhill=new BackhillTrail(structure.context,terrain);world.display.add(backhill.group);}catch(error){console.warn('backhill trail',error);}
     if(structure.context.hamasen)world.display.add(
       hamasenStreetDetails(structure.context,terrain),
       hamasenStationDetails(structure.context.background,terrain),
@@ -411,6 +416,8 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     if (eaterySpecs.length) physics.addStatic(eateryCollision(eaterySpecs)); // collision only: a room is displayed while the player is inside
     const obstacles = (world.display.userData.obstacles ?? []) as Obstacle[];
     physics.addObstacles(obstacles); obstacleField.add(obstacles);
+    // Before the outdoor paths are validated: the fence and the gate are part of what a route must respect.
+    if(backhill){physics.addObstacles(backhill.obstacles);obstacleField.add(backhill.obstacles);}
     for(const lift of world.lifts)syncLift(lift);physics.setLiftObstacles(liftObstacles(world.lifts));
     const doors = doorConstraint(world.doors);
     const shore = shoreConstraint(terrain, (x,z,y)=>physics.supportAt(x,z,y),(x,z)=>v12?.allowsWater(x,z)??false,(x,z)=>v12Data.sea?.waterBodies.some(w=>insideWater([x,z],w.kind==='sea' ? v12?.seaSwim?.polygon??w.polygon : w.polygon))??false);
@@ -1372,7 +1379,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   function close() {
     cancelPendingParty();
     party?.dispose(); party = undefined;
-    clearPassenger();stopLifeSync?.();nightMarket?.dispose();v12?.dispose();eateries?.dispose();disposeEateryShared();gestures.dispose();alive = false; stopLoadingTips(); campusUi?.dispose(); clearTimeout(statusTimer); cancelAnimationFrame(frameId);
+    clearPassenger();stopLifeSync?.();nightMarket?.dispose();macaques?.dispose();v12?.dispose();eateries?.dispose();disposeEateryShared();gestures.dispose();alive = false; stopLoadingTips(); campusUi?.dispose(); clearTimeout(statusTimer); cancelAnimationFrame(frameId);
     characterQa.dispose(); input.dispose(); window.removeEventListener('keydown',captureRhythmKey,{capture:true});document.removeEventListener('visibilitychange', soundVisibility); window.removeEventListener('campus-storage-error',storageFailed); window.removeEventListener('resize', resize); orbit.dispose(); navigation?.dispose();
     eventQueue.clear(); npcs?.releaseAllBorrowed(); eventInvite.remove();
     encounterScene.dispose();
@@ -1451,7 +1458,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     say,seats:()=>npcs?.seats,ground:(x,z)=>terrainRef?terrainRef.heightAt(x,z):-.055,
     pose:(pose,target)=>eventPose.request(pose,target),poseTarget:()=>eventPose.target,
     busy:()=>!!campusEvents?.activity||eventQueue.busy||bike.riding||!!rhythm||chase.active,riding:()=>bike.riding,
-    gesture:id=>{if(!avatar.seated){avatar.gesture(id);party?.gesture(id);}},cue:id=>sound.cue(id),screen:createAmenityScreen(host),
+    gesture:id=>{if(!avatar.seated){avatar.gesture(id);party?.gesture(id);}},cue:id=>sound.cue(id),screen:(()=>{const show=createAmenityScreen(host);return view=>{show(view);if(view?.links?.length&&document.pointerLockElement)document.exitPointerLock();};})(), // a sign's sources are links: free the mouse to click them
   },new LifeLog(lifeStorage));
   amenities.declare(Object.values(LIFE_ENTRIES)); // listed (greyed) before their points are loaded
   // Another tab unlocked or cleared entries: take them over, and redraw the 生活圖鑑 page if it is open.
@@ -1483,6 +1490,8 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   /** Points that exist once the world and the story zones are loaded. Placed props register when their models arrive. */
   function registerAmenities(zones:StoryZones) {
     if(!amenities)return;
+    // v19: 閱讀 at every sign of the back-hill trail; the rows of the 生活圖鑑 are listed from the start.
+    if(backhill){amenities.declare(readingEntries(backhill.signs));amenities.register(READING_GROUP,readingPoints(backhill.signs));}
     amenities.register('story-seats',storySeatPoints(zones.seats??{}));
     amenities.register('entrance-benches',entranceBenchPoints((world.display.getObjectByName('Campus art')?.userData.benchSpots??[]) as [number,number][]));
     const frame=world.frames.get('SC'),scale=world.scales.get('SC');
@@ -1953,6 +1962,21 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
         scene.add(plate);
       }
       zoneLabels = Object.fromEntries(Object.entries(zones.zones).map(([id,z]) => [id,z.label]));
+      // v19 後山獼猴群: two troops beside the trail, planned from the trail lines of the network (before its edges are
+      // validated) and kept off everything that stands there (signs, the fence, tree trunks). Scenery only: no NPC, no body.
+      if(terrainRef){
+        const ground=(x:number,z:number)=>terrainRef!.heightAt(x,z),lines=backhillTrailLines((a,b)=>graph.path(a,b),ground);
+        const near=(x:number,z:number,r:number)=>lines.some(l=>l.points.some(q=>Math.hypot(q[0]-x,q[1]-z)<r));
+        const solid=[...((world.display.userData.obstacles??[]) as Obstacle[]),...(backhill?.obstacles??[])].filter(o=>near(o.center[0],o.center[2],30)).map(o=>({x:o.center[0],z:o.center[2],r:Math.max(o.half[0],o.half[2])+.3}));
+        const campusPlaces=graph.anchorIds.filter(id=>/^(campus-|[A-Z]{2,}$)/.test(id)).map(id=>{const q=graph.anchor(id)!;return [q.x,q.z] as const;});
+        const troops=planMacaqueTroops({trails:lines,ground,pathDistance:(x,z)=>graph.edgeDistance(x,z),campus:campusPlaces,avoid:solid});
+        const close=solid.filter(o=>troops.some(t=>Math.hypot(o.x-t.centre[0],o.z-t.centre[1])<MACAQUE.leash+o.r+1));
+        macaques=new MacaqueTroops(troops,{root:scene,ground,blocked:(x,z)=>close.some(o=>Math.hypot(o.x-x,o.z-z)<o.r),
+          load:()=>gltf.loadAsync(asset('models/characters/monkey.glb')).then(g=>{toonify(g.scene);return {scene:g.scene,animations:g.animations};}),
+          register:(group,points)=>amenities?.register(group,points),unregister:group=>amenities?.unregister(group)});
+        amenities?.declare([MACAQUE_ENTRY]);
+        if(troops.length<2)console.warn('macaque troops planned:',troops.map(t=>t.id));
+      }
       validateRoutes();
       const hamasenWest = Math.min(...(structure.context.hamasen?.polygon ?? []).map(([x]) => x));
       npcs = new NpcManager(zones, routes, terrainRef, asset, npcData, hamasenWest);npcs.seatPropsReady(false); scene.add(npcs.group);
@@ -2193,6 +2217,8 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     quality.frame(rawDt, time);
     renderer.info.reset();
     syncNightMarket();
+    // The troops are out by day and at sunset; only the one near the player is drawn and moved.
+    if(macaques){macaques.sync(sky.preset);macaques.update(dt,physics.position);}
     previous.copy(physics.position); direction.set(0, 0, 0); jumped = false;
     guide.update();
     if(wasBlocking&&!director?.blocking)rig.protect();
@@ -2520,6 +2546,8 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     get photo() { return { active: photo.active, yaw: photo.yaw, pitch: photo.pitch, goal: host.querySelector('.photo-goal:not([hidden])')?.textContent ?? null, sun: sky.sunDir.toArray() }; },
     get eatery() { return {rooms:eaterySpecs.length,active:eateries?.active?.id,space:eateries?.space,shown:scene.children.filter(o=>o.name.startsWith('Eatery ')).length}; },
     get nightMarket() { return nightMarket?{...nightMarket.stats(),stalls:nightMarket.sites.flatMap(s=>s.stalls.map(c=>({site:s.id,id:c.id,name:c.name,x:c.x,z:c.z,yaw:c.yaw,stand:c.stand}))),banner:nightMarket.sites.find(s=>s.banner)?.banner}:undefined; },
+    get macaques() { return macaques?{...macaques.stats(),members:macaques.members(),troopSites:macaques.troops.map(t=>({id:t.id,name:t.name,watch:t.watch,centre:t.centre}))}:undefined; },
+    get backhill() { return backhill?{signs:backhill.signs.map(s=>({id:s.id,title:s.title,position:s.position,face:s.face,sources:s.sources.length})),obstacles:backhill.obstacles.length}:undefined; },
     get amenities() { return {counts:amenities?.counts(),groups:Object.fromEntries((amenities?.groupIds()??[]).map(id=>[id,amenities!.points(id).length])),freeSitting:!!amenities?.freeSitting,life:amenities?.log.snapshot()}; },
     get campusEvents() { return {seated:eventPose.sitting,rhythm:rhythm?.round.sample(),activity:campusEvents?.activity,progress:campusEvents?.snapshot(),commandsPending:eventQueue.busy}; },
     get game() { return { quiz: quiz?.open ?? false, chase: chase.active, timer: host.querySelector('.q-timer:not([hidden])')?.textContent ?? null, monkey: npcs?.get('m3-thief')?.position.toArray() }; },

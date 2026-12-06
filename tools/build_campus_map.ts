@@ -67,7 +67,7 @@ const hamasenPlaces: HamasenMapPlace[] = Object.entries(info.buildings).flatMap(
 // The cropped HUD normally uses glyphs. Name the crossing so players can identify it from either bank.
 const minimapLabelIds = ['hamasen-poi-ship-canal-bridge'];
 const campusPlaces: HamasenMapPlace[] = Object.entries(info.buildings).flatMap(([id, { name, kind, category, poi }]) =>
-  (id.startsWith('campus-poi-') || id.startsWith('campus-dorm-')) && kind && category && poi ? [{ id, name, kind, category, poi }] : []);
+  !id.startsWith('hamasen-poi-') && kind && category && poi ? [{ id, name, kind, category, poi }] : []);
 const railways = structure.context.hamasen?.rails?.map(r => ({ kind: r.kind, points: mapPolygon(r.points) })) ?? [];
 const basePath = 'public/data/campus-map-base.json';
 const base = fs.existsSync(basePath) ? JSON.parse(fs.readFileSync(basePath, 'utf8')) as { url: string; bounds: [number, number, number, number] } : undefined;

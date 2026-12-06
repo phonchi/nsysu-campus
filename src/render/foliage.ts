@@ -200,27 +200,32 @@ export function filterTreeSpots(spots:readonly TreeSpot[],bores:readonly TreeBor
  });for(const g of geometries.values())g.dispose();return kept;
 }
 
-/** Build the instanced trees for a list of spots: per family and per 320 m cell one leaf mesh and one trunk
- * mesh, so frustum culling (camera and shadow passes) skips whole cells instead of drawing every tree. */
-export function buildTrees(spots: TreeSpot[], density = 1, shadow = true) {
+/** One instanced crown-and-trunk mesh per family per cell, culled together in camera and shadow passes. */
+export function buildTrees(spots: TreeSpot[], density = 1, shadow = true, cellSize = 320, omitted?: ReadonlySet<TreeSpot>) {
   const group = new T.Group(); group.name = 'Campus trees (foliage)';
-  const r = rng(2027), o = new T.Object3D(), c = new T.Color(), CELL = 320;
+  const r = rng(2027), o = new T.Object3D(), c = new T.Color();
   for (const f of ['banyan', 'flame', 'almond', 'coast', 'hill'] as Family[]) {
     const all = spots.filter(s => s.f === f);
     if (!all.length) continue;
     // Crown and trunk in one geometry (the trunk samples the texture's opaque swatch): one draw per family per cell.
-    const geo = treeGeometry(f,density);
-    const mat = leafMaterial(f);
+    let geo: T.BufferGeometry | undefined, mat: T.MeshToonMaterial | undefined;
     const cells = new Map<string, TreeSpot[]>();
-    for (const t of all) { const k = `${Math.floor(t.x / CELL)},${Math.floor(t.z / CELL)}`; (cells.get(k) ?? cells.set(k, []).get(k)!).push(t); }
+    for (const t of all) { const k = `${Math.floor(t.x / cellSize)},${Math.floor(t.z / cellSize)}`; (cells.get(k) ?? cells.set(k, []).get(k)!).push(t); }
     for (const [key, list] of cells) {
-      const leaves = new T.InstancedMesh(geo, mat, list.length);
+      const count = omitted?.size ? list.reduce((sum, t) => sum + Number(!omitted.has(t)), 0) : list.length;
+      const leaves = count ? new T.InstancedMesh(geo ??= treeGeometry(f, density), mat ??= leafMaterial(f), count) : undefined;
+      let i = 0;
+      for (const t of list) {
+        // Always advance the original stream so clearing one tree preserves the
+        // orientation and paint of every retained tree, including later cells.
+        const generatedYaw = r() * Math.PI * 2;
+        c.setHSL(0, 0, 1); c.offsetHSL((r() - .5) * .035, (r() - .5) * .1, (r() - .5) * .14);
+        if (!leaves || omitted?.has(t)) continue;
+        o.position.set(t.x, t.y, t.z); o.rotation.set(0, t.yaw ?? generatedYaw, 0); o.scale.setScalar(t.s); o.updateMatrix();
+        leaves.setMatrixAt(i, o.matrix); leaves.setColorAt(i, c); i++;
+      }
+      if (!leaves) continue;
       leaves.name = `Tree crowns ${f} ${key}`;
-      list.forEach((t, i) => {
-        const generatedYaw=r()*Math.PI*2;o.position.set(t.x, t.y, t.z); o.rotation.set(0, t.yaw??generatedYaw, 0); o.scale.setScalar(t.s); o.updateMatrix();
-        leaves.setMatrixAt(i, o.matrix);
-        c.setHSL(0, 0, 1); c.offsetHSL((r() - .5) * .035, (r() - .5) * .1, (r() - .5) * .14); leaves.setColorAt(i, c);
-      });
       leaves.instanceColor!.needsUpdate = true;
       leaves.castShadow = shadow && f !== 'hill'; leaves.receiveShadow = true; leaves.computeBoundingSphere(); group.add(leaves);
     }

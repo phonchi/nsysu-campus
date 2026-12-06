@@ -67,7 +67,7 @@ const where = (p: StreetProp) => `${p.kind} ${p.x.toFixed(1)},${p.z.toFixed(1)}`
 
 describe('哈瑪星 sightlines', () => {
   it('keeps the line from every card landing (and the camera behind it) to its subject free of tall props', () => {
-    expect(pois).toHaveLength(43);
+    expect(pois).toHaveLength(44);
     // A far silhouette stands outside the district, hundreds of metres off: its line is checked for the
     // first 40 m from the viewpoint towards its real position (labelPosition); no furniture stands beyond.
     const far = pois.filter(b => b.poi!.labelPosition);
