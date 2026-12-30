@@ -21,10 +21,10 @@ export type NpcSweep = (id: string, from: T.Vector3, to: T.Vector3, radius: numb
 /** A short swept step with two lateral alternatives. NPCs yield to nearby players
  * without pushing them, and do not change their scheduled/story-owned destination. */
 export function moveNpcSafely(id: string, foot: T.Vector3, desired: T.Vector3, player: T.Vector3, dt: number, radius: number, height: number,
-  ground: SupportAt, sweep?: NpcSweep): T.Vector3 {
+  ground: SupportAt, sweep?: NpcSweep, personal = .65): T.Vector3 {
   const origin = foot.clone(), requested = desired.clone().sub(foot); requested.y = 0;
   const dx = foot.x - player.x, dz = foot.z - player.z, distance = Math.hypot(dx, dz);
-  if (Math.abs(foot.y - player.y) < 1.4 && distance < radius + .65) {
+  if (Math.abs(foot.y - player.y) < 1.4 && distance < radius + personal) {
     // Start yielding before the player reaches the NPC collider. Stable tie-break if coincident.
     const away = distance > 1e-5 ? new T.Vector3(dx / distance, 0, dz / distance) : new T.Vector3(1, 0, 0);
     requested.addScaledVector(away, Math.min(.08, Math.max(0, dt) * 1.8));
@@ -47,6 +47,20 @@ export function moveNpcSafely(id: string, foot: T.Vector3, desired: T.Vector3, p
   const side = new T.Vector3(-requested.z, 0, requested.x).normalize().multiplyScalar(Math.min(.08, dt * 1.4));
   return tryStep(side) ?? tryStep(side.negate()) ?? origin;
 }
+
+/** Direction that passes `player` at `clear` metres on the given side, or undefined when the way to a point
+ * `reach` metres along `dir` already does. From inside the circle it follows the circle while easing outwards. */
+export function steerRound(foot: T.Vector3, dir: T.Vector3, reach: number, player: T.Vector3, clear: number, side: 1 | -1): T.Vector3 | undefined {
+  const x = player.x - foot.x, z = player.z - foot.z, distance = Math.hypot(x, z), along = dir.x * x + dir.z * z;
+  if (Math.abs(foot.y - player.y) >= 1.4 || along <= 0 || distance < 1e-5) return undefined;
+  const t = Math.min(reach, along);
+  if (Math.hypot(x - dir.x * t, z - dir.z * t) >= clear - .005) return undefined;
+  const angle = side * Math.asin(Math.min(1, clear / distance)), c = Math.cos(angle), s = Math.sin(angle);
+  const out = new T.Vector3((x * c - z * s) / distance, 0, (x * s + z * c) / distance), inside = Math.max(0, clear - distance) * 2;
+  return out.set(out.x - x / distance * inside, 0, out.z - z / distance * inside).normalize();
+}
+/** Room walkers leave around a player in their way, and the least they squeeze through with (both on top of their own radius). */
+const DETOUR_ROOM = [.68, .38] as const;
 
 /** Bounded, height-aware landing search. Reservations include asynchronous arrivals. */
 export function findFreeNpcPlacement(id:string,wanted:T.Vector3,ground:SupportAt,sweep:NpcSweep|undefined,
@@ -278,7 +292,38 @@ export class Npc {
     if (this.current) this.current.crossFadeTo(a, .25, false);
     this.current = a;
   }
-  update(dt: number, ground: SupportAt, player: T.Vector3, near: boolean, sweep?: NpcSweep) {
+  /** Side taken around the player in the way; after trying both the walker waits instead of shuttling. */
+  private detour?: { side: 1 | -1; turns: number; idle: number; player: T.Vector3 };
+  /** Seconds the last steps went nowhere: people who wait stand, they do not walk on the spot. */
+  private waiting = 0;
+  /** One step around the player, or undefined when they are not in the way. */
+  private stepRound(dir: T.Vector3, reach: number, step: number, player: T.Vector3, dt: number, radius: number, height: number, ground: SupportAt, sweep?: NpcSweep) {
+    const at = this.root.position;
+    if (!steerRound(at, dir, reach, player, radius + DETOUR_ROOM[0], 1)) {
+      const d = this.detour; if (!d) return undefined;
+      // Still shoulder to shoulder after passing: no pushing off, it would press them against a wall.
+      if (Math.hypot(at.x - player.x, at.z - player.z) < radius + .65 && Math.abs(at.y - player.y) < 1.4) {
+        d.idle = 0;
+        return { next: moveNpcSafely(this.id, at, at.clone().addScaledVector(dir, step), player, dt, radius, height, ground, sweep, .33), way: dir };
+      }
+      if ((d.idle += dt) > .5) this.detour = undefined;
+      return undefined;
+    }
+    if (this.detour && this.detour.player.distanceTo(player) > .3) this.detour = undefined;
+    // The shorter way round: away from the side the player is on.
+    const d = this.detour ??= { side: dir.x * (player.z - at.z) - dir.z * (player.x - at.x) > 0 ? -1 : 1, turns: 0, idle: 0, player: player.clone() };
+    d.idle = 0;
+    for (const side of d.turns < 2 ? [d.side, -d.side as 1 | -1] : [d.side]) for (const room of DETOUR_ROOM) {
+      const way = steerRound(at, dir, reach, player, radius + room, side) ?? dir;
+      const next = moveNpcSafely(this.id, at, at.clone().addScaledVector(way, step), player, dt, radius, height, ground, sweep, .33);
+      if ((next.x - at.x) * way.x + (next.z - at.z) * way.z < step * .5) continue;
+      if (side !== d.side) { d.side = side; d.turns++; }
+      return { next, way };
+    }
+    return { next: moveNpcSafely(this.id, at, at, player, dt, radius, height, ground, sweep, .33), way: dir };
+  }
+  /** `holdGoal`: the last point matters exactly (seats, borrowed people), so wait for it rather than stop beside it. */
+  update(dt: number, ground: SupportAt, player: T.Vector3, near: boolean, sweep?: NpcSweep, holdGoal = !!this.seat) {
     this.restoreNod();this.chair.release();
     if(this.reaction&&(this.talking||this.seat&&!this.path.length))this.reaction.kind='nod';
     if(this.seat&&!this.path.length&&withinSeatApproach(this.seat,this.position)){
@@ -290,19 +335,23 @@ export class Npc {
       this.heading+=Math.atan2(Math.sin(want-this.heading),Math.cos(want-this.heading))*damp(6,dt);this.root.rotation.y=this.heading;
       this.play({wave:'Wave',bow:'Bow',clap:'Clap'}[this.reaction.kind]);this.mixer.update(dt);this.applyReaction(dt);return;
     }
-    const desired = this.root.position.clone();
+    const radius = this.monkey ? .24 : .32, height = this.monkey ? .65 : 1.7;
+    const desired = this.root.position.clone(); let round: { next: T.Vector3; way: T.Vector3 } | undefined, stride = 0;
     if (this.path.length && !this.talking) {
       const next = this.path[0], d = Math.hypot(next.x - this.root.position.x, next.z - this.root.position.z);
       const arrivalRadius = this.patrol ? .1 : (this.seat && this.path.length === 1 ? .08 : .4);
-      if (d < arrivalRadius) this.path.shift();
+      // The player is on this very point: the next one will do, or for the last one standing beside them.
+      const clear = radius + DETOUR_ROOM[0], taken = Math.abs(next.y - player.y) < 1.4 && Math.hypot(next.x - player.x, next.z - player.z) < clear
+        && Math.hypot(this.root.position.x - player.x, this.root.position.z - player.z) < clear + .1 && (this.path.length > 1 || !holdGoal);
+      if (d < arrivalRadius || taken) this.path.shift();
       else {
-        const step = Math.min(d, this.speed * dt);
-        desired.x += (next.x - this.root.position.x) / d * step;
-        desired.z += (next.z - this.root.position.z) / d * step;
-        const want = Math.atan2(-(next.x - this.root.position.x), -(next.z - this.root.position.z));
+        const step = Math.min(d, this.speed * dt), dir = new T.Vector3((next.x - this.root.position.x) / d, 0, (next.z - this.root.position.z) / d);
+        desired.addScaledVector(dir, step); stride = step;
+        if (!this.fixedPost) round = this.stepRound(dir, d, step, player, dt, radius, height, ground, sweep);
+        const way = round?.way ?? dir, want = Math.atan2(-way.x, -way.z);
         this.heading += Math.atan2(Math.sin(want - this.heading), Math.cos(want - this.heading)) * damp(8, dt);
       }
-      this.play(this.speed > 2.5 ? 'Run' : 'Walk');
+      this.play(this.waiting > .4 ? 'Idle' : this.speed > 2.5 ? 'Run' : 'Walk');
     } else {
       // At the post: face the player when they come close, otherwise keep the activity.
       if (near && this.reaction?.kind!=='nod') {
@@ -311,8 +360,9 @@ export class Npc {
       }
       this.play(this.talking ? 'Talk' : near && !this.reaction && this.activity !== 'Sit' ? 'Wave' : this.activity==='Sit'&&!this.monkey?'Idle':this.activity);
     }
-    const radius = this.monkey ? .24 : .32, height = this.monkey ? .65 : 1.7;
-    if(!this.talking && !this.fixedPost)this.root.position.copy(moveNpcSafely(this.id, this.root.position, desired, player, dt, radius, height, ground, sweep));
+    const before = this.root.position.clone();
+    if(!this.talking && !this.fixedPost)this.root.position.copy(round?.next ?? moveNpcSafely(this.id, this.root.position, desired, player, dt, radius, height, ground, sweep));
+    if (stride > 0 && before.distanceTo(this.root.position) < stride * .25) this.waiting += dt; else this.waiting = 0;
     this.root.rotation.y = this.heading;
     this.mixer.update(dt);this.applyReaction(dt);
   }
@@ -692,7 +742,7 @@ export class NpcManager {
         return this.sweep?.(id,from,to,radius,height)??from.distanceTo(to);
       };
       const before = n.patrol && n.position.clone();
-      n.update(dt, this.movementGround, player, d < 4, liveSweep);
+      n.update(dt, this.movementGround, player, d < 4, liveSweep, !!n.seat || this.borrowed.has(n.id));
       this.reservations.delete(n.id);
       // The frame's setActors call registers newly visible posts and patrols.
       if (!n.fixedPost && (!before || d < 50 && !before.equals(n.position))) this.actorChanged?.(this.body(n));

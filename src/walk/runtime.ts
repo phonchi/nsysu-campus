@@ -2571,6 +2571,8 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     get qaWaterHud() { return QA ? { craft: v12?.craft.route?.craft, motion: v12?.mode, status: document.querySelector<HTMLElement>('.walk-v12-status')?.textContent ?? null } : undefined; },
     qaPlace: (x: number, z: number, y?: number, face?: [number, number]) => QA ? teleportTo(new T.Vector3(x, y ?? 0, z), face && new T.Vector3(face[0], y ?? 0, face[1]), y !== undefined) : false,
     qaEye(at?: [number, number, number], to?: [number, number, number]) { qaEye = QA && at && to ? { at, to } : undefined; },
+    /** Puts a person somewhere and sends them along points, to watch how they get past the player. */
+    qaNpcWalk(id: string, points: [number, number, number][]) { const n = QA ? npcs?.get(id) : undefined; if (!n) return false; const [at, ...path] = points.map(p => new T.Vector3(...p)); n.root.position.copy(at); n.path = path; n.speed = 1.4; return true; },
     /** Every registered free seat, and the ordinary 坐下 action of one of them (the player must stand in its reach). */
     get qaFreeSeats() { return QA ? (amenities?.groupIds() ?? []).flatMap(g => amenities!.points(g).flatMap(p => { const s = p.seat ?? (p.seatId ? npcs?.seats.get(p.seatId)?.spec : undefined); return s ? [{ gid: `${g}/${p.id}`, label: p.label, foot: s.foot, y: s.y ?? terrainRef?.heightAt(...s.foot), yaw: s.yaw, surface: s.surfaceHeight }] : []; })) : undefined; },
     /** The seat offered where the player stands. */
