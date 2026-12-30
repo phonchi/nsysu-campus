@@ -114,6 +114,10 @@ it('register / unregister at run time: rows, seats and 圖鑑 entries follow the
   expect(h.amenities.register('bad', [{ ...points[1], id: '' }, { ...points[1], position: [NaN, 0] }, points[1], points[1]])).toBe(1);
   // Seats registered before the registry exists are added once it does (the campus characters load later).
   let registry: SeatRegistry | undefined;
+  // A seat with a teammate on it is not offered; the next one is.
+  { const reg = new SeatRegistry({}, (_x, _z, y) => y, () => 0); let taken = -1; const am = new Amenities({ say: () => {}, seats: () => reg, ground: () => 0, pose: () => {}, poseTarget: () => undefined, taken: p => Math.abs(p.x - taken) < .4 });
+    am.register('g', [bench('x', 0, 0), bench('y', 1, 0)]); const offered = () => am.candidates(new T.Vector3(.3, 0, .5)).map(c => c.id);
+    expect(offered()).toEqual(['amenity:g/x']); taken = reg.get('amenity:g/x')!.foot.x; expect(offered()).toEqual(['amenity:g/y']); }
   const late = new Amenities({ say: () => {}, seats: () => registry, ground: () => 0, pose: () => {}, poseTarget: () => undefined });
   late.register('g', [bench('x', 0, 0)]); expect(late.candidates(new T.Vector3(0, 0, .5))).toEqual([]);
   registry = new SeatRegistry({}, (_x, _z, y) => y, () => 0); expect(registry.get('amenity:g/x')).toBeUndefined();
@@ -176,7 +180,7 @@ it('SC rooms: seats and computers come from the room layout, and every chair fac
   }
   // The plush cat keeps its cushion; the other sofa places can be sat on.
   const lounge = room('SC2002-4'), sofa = interiorPoints(lounge, frame, scale).filter(p => p.label === '坐下・沙發');
-  expect(sofa.length).toBe(4); expect(new Set(sofa.map(p => p.id)).size).toBe(4);
+  expect(sofa.length).toBe(3); expect(new Set(sofa.map(p => p.id)).size).toBe(3);
   const all = interiorPoints(sources, frame, scale); expect(new Set(all.map(p => p.id)).size).toBe(all.length);
   expect(all.every(p => p.position.length === 3 && p.position.every(Number.isFinite) && (!p.seat || Number.isFinite(p.seat.yaw)))).toBe(true);
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { VERSION, roomDigest, type Member, type Profile, type Sample } from '../src/multiplayer/protocol';
 import { RoomSession, type SessionClock } from '../src/multiplayer/session';
+import { emptyFestival } from '../src/festival/state';
 import { FakeTransport, WebSocketTransport } from '../src/multiplayer/ws-transport';
 
 const invite = { key: '0123456789abcdef'.repeat(2), issuedAt: 1_000_000 };
@@ -37,6 +38,34 @@ function setup(interval = 200) {
 }
 
 describe('RoomSession', () => {
+  it('節慶: takes the room state from the roster, measures the relay clock and sends requests on the state it knows', () => {
+    const { session, wires, welcome, advance } = setup(), wire = wires[0], seen: unknown[] = [];
+    (session as unknown as { events: { festival: (c: unknown) => void } }).events.festival = c => seen.push(c);
+    expect(session.sendFestival({ op: 'light' })).toBe(false);
+    welcome(wire);
+    expect(session.festival).toBeUndefined(); expect(session.serverNow).toBeUndefined(); // a relay that tells no time
+    const xmas = { ...emptyFestival(), rev: 3, theme: 'xmas' as const, changedAt: 5 }, local = invite.issuedAt;
+    wire.deliver({ kind: 'roster', members: [{ ...peer, id: 'self' }], festival: xmas, now: local + 900_000 });
+    expect(session.festival).toEqual(xmas); expect(seen).toEqual([{ state: xmas }]); expect(session.serverNow).toBe(local + 900_000);
+    // The echo of a probe with an 80 ms round trip replaces the one-way estimate; a slower one does not.
+    wire.sent.length = 0; advance(1000); const probe = wire.sent.find(m => m.kind === 'heartbeat')!; expect(probe).toMatchObject({ t: local + 1000 });
+    advance(80); wire.deliver({ kind: 'heartbeat', from: 'self', t: local + 1000, now: local + 1000 + 40 + 900_100 });
+    expect(session.serverNow).toBe(local + 1080 + 900_100);
+    advance(1000); const slow = wire.sent.filter(m => m.kind === 'heartbeat').at(-1) as { t: number };
+    advance(700); wire.deliver({ kind: 'heartbeat', from: 'self', t: slow.t, now: local + 2680 + 900_100 }); expect(session.serverNow).toBe(local + 2780 + 900_100);
+    expect(session.sendFestival({ op: 'light' })).toBe(true); expect(wire.sent.at(-1)).toEqual({ kind: 'festival', baseRev: 3, op: { op: 'light' } });
+    const lit = { ...xmas, rev: 4, litAt: 9 };
+    wire.deliver({ kind: 'festival', state: lit, now: 1, from: 'mate', op: { op: 'light' } }); expect(session.festival).toEqual(lit);
+    wire.deliver({ kind: 'festival', state: lit, now: 1, from: 'self', op: { op: 'light' }, refused: 'done' });
+    expect(session.festival).toEqual(lit); expect(seen.at(-1)).toMatchObject({ refused: 'done', state: lit });
+    wire.deliver({ kind: 'roster', members: [{ ...peer, id: 'self' }], now: 1 }); // the relay has forgotten the room
+    expect(session.festival).toEqual(emptyFestival());
+    // The phone slept for a minute with its clock standing still: the first time stamp after waking counts.
+    session.setHidden(true); session.setHidden(false); wire.deliver({ kind: 'roster', members: [{ ...peer, id: 'self' }], now: local + 2780 + 960_100 });
+    expect(session.serverNow).toBe(local + 2780 + 960_100);
+    session.leave(); expect(session.festival).toBeUndefined(); expect(session.serverNow).toBeUndefined();
+  });
+
   it('sends credentials only in hello and waits for welcome before sharing presentation', () => {
     const { session, wires, welcome } = setup();
     const wire = wires[0];
@@ -68,7 +97,7 @@ describe('RoomSession', () => {
     advance(4999);
     expect(wire.sent).toHaveLength(3);
     advance(1);
-    expect(wire.sent.at(-1)).toEqual({ kind: 'heartbeat' });
+    expect(wire.sent.at(-1)).toEqual({ kind: 'heartbeat', t: expect.any(Number) });
     session.setProfile({ ...look, palette: 3 });
     session.gesture('wave');
     session.gesture('wave');

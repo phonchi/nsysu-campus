@@ -13,6 +13,21 @@ beforeAll(async()=>{await initPhysics();});
 function scene(extra:(r:Group)=>void){const r=new Group();r.add(box(60,1,60,0,-.5,0));extra(r);const p=new RapierController(r);p.teleport(new Vector3(0,.1,0));for(let i=0;i<20;i++)p.step(new Vector3(),DT,false);return p;}
 
 describe('camera rig',()=>{
+ it('sitting down against a wall turns the camera to the nearest side with room; a clear view, free mode and a drag are respected',()=>{
+  // Free arm only toward +X of the sitter: a ray ending at x > |z| is clear, everything else stops after 20 cm.
+  const sweep=(a:Vector3,b:Vector3)=>b.x-a.x>Math.abs(b.z-a.z)?a.distanceTo(b):.2,view={eyeHeight:1.3,pivotHeight:1.28,offsetX:0,offsetZ:0};
+  const sit=(yaw:number,mode:CameraMode='follow',before?:(r:CameraRig)=>void)=>{
+   let t=5000;const rig=new CameraRig(new PerspectiveCamera(),sweep,undefined,()=>t);rig.setMode(mode);rig.yaw=yaw;rig.snap(new Vector3());
+   rig.setSeated(true);rig.poseView=view;before?.(rig);
+   for(let i=0;i<240;i++){t+=1000*DT;rig.update(DT,{foot:new Vector3(),running:false,moving:false});}
+   return rig;
+  };
+  const blocked=sit(0);expect(blocked.avatarOpacity).toBe(1);expect(blocked.arm).toBeGreaterThan(2.4);expect(Math.sin(blocked.yaw)).toBeGreaterThan(.7);
+  const clear=sit(Math.PI/2);expect(clear.yaw).toBe(Math.PI/2);
+  expect(sit(0,'free').yaw).toBe(0);
+  // Standing up leaves the camera where it is.
+  const yaw=blocked.yaw;blocked.setSeated(false);blocked.poseView=undefined;blocked.update(DT,{foot:new Vector3(),running:false,moving:false});expect(blocked.yaw).toBe(yaw);
+ });
  it('does not force the arm beyond a free distance shorter than 35 cm',()=>{
   const cam=new PerspectiveCamera(),rig=new CameraRig(cam,()=>.18);
   rig.snap(new Vector3());rig.update(DT,{foot:new Vector3(),running:false,moving:false});

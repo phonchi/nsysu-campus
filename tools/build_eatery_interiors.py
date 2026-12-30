@@ -114,7 +114,7 @@ def layout(template: dict) -> dict:
     box(0, .5, cz, cl, 1.0, .7, template['counter'])
     box(0, 1.03, cz, cl + .1, .06, .8, WOOD, False)
     box(0, .45, -hd + .32, cl, .9, .6, STEEL)
-    box(cl / 2 - .5, 1.2, cz, .34, .28, .3, DARK, False)  # 收銀機
+    box(cl / 2 - .5, 1.2, cz, .34, .28, .3, DARK)  # 收銀機
     extra = template['extra']
     if extra == 'griddle':
         box(-cl / 4, .98, -hd + .32, 1.3, .16, .56, DARK, False)
@@ -123,32 +123,34 @@ def layout(template: dict) -> dict:
         box(0, 1.25, -hd + .32, cl - .6, .7, .5, STEEL, False)
         box(-hw + .5, .9, hd - 1.0, .7, 1.8, .7, template['accent'])  # 飲料機
     elif extra == 'steam-table':
-        box(-cl / 4, 1.16, cz, cl / 2 - .5, .2, .6, STEEL, False)
-        box(-cl / 4, 1.41, cz + .2, cl / 2 - .5, .3, .04, '#cfe3e6', False)  # 擋板，低於視線
+        box(-cl / 4, 1.16, cz, cl / 2 - .5, .2, .6, STEEL)
+        box(-cl / 4, 1.41, cz + .2, cl / 2 - .5, .3, .04, '#cfe3e6')  # 擋板，低於視線
     elif extra == 'shelf':
         for side in (-1, 1):  # 層板讓出菜單板的位置
             for sy in (1.9, 2.35):
                 box(side * (cl / 4 + .9), sy, -hd + .16, cl / 2 - 1.8, .08, .3, WOOD, False)
     elif extra == 'freezer':
-        box(-cl / 4, 1.2, cz, 1.6, .34, .66, '#dff1f4', False)
+        box(-cl / 4, 1.2, cz, 1.6, .34, .66, '#dff1f4')
         box(hw - .55, .9, hd - 1.1, .8, 1.8, .7, WHITE)  # 冰櫃
     elif extra == 'pastry-case':
-        box(-cl / 4, 1.28, cz, 1.5, .44, .62, '#e9f0ee', False)
+        box(-cl / 4, 1.28, cz, 1.5, .44, .62, '#e9f0ee')
         box(cl / 4 - .3, 1.3, -hd + .32, .5, .6, .45, DARK, False)  # 咖啡機
     elif extra == 'cup-rack':
         box(-cl / 4, 1.2, -hd + .32, .9, .6, .5, STEEL, False)
-        box(cl / 4, 1.16, cz, .5, .22, .4, WHITE, False)  # 封口機
+        box(cl / 4, 1.16, cz, .5, .22, .4, WHITE)  # 封口機
     elif extra == 'fryer':
         box(-cl / 4, 1.0, -hd + .32, 1.1, .2, .56, DARK, False)
-        box(cl / 4 - .3, 1.26, cz, .9, .4, .6, '#f3e6c4', False)  # 保溫櫃
+        box(cl / 4 - .3, 1.26, cz, .9, .4, .6, '#f3e6c4')  # 保溫櫃
 
     seats: list[list[float]] = []
 
     def chair(x, z, fx, fz):
         """Chair whose sitter looks along (fx, fz). Display only, so the seat can be walked up to."""
-        box(x, .46, z, .42, .06, .42, WOOD, False)
-        box(x - fx * .2, .72, z - fz * .2, .42 if fx == 0 else .05, .5, .05 if fx == 0 else .42, WOOD, False)
-        box(x, .215, z, .08, .43, .08, DARK, False)
+        # 椅子拉出桌邊 .1 m：角色的背不會穿進椅背，大腿也不會切過椅面前緣。
+        cx, cz = x - fx * .1, z - fz * .1
+        box(cx, .46, cz, .42, .06, .42, WOOD, False)
+        box(cx - fx * .2, .72, cz - fz * .2, .42 if fx == 0 else .05, .5, .05 if fx == 0 else .42, WOOD, False)
+        box(cx, .215, cz, .08, .43, .08, DARK, False)
         # 腳在臀部前方 .22 m；yaw 是角色背後的方向（角色面向 −(sin yaw, cos yaw)）。
         seats.append([r(x + fx * .22), r(z + fz * .22), r(math.atan2(-fx, -fz))])
 

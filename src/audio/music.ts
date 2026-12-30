@@ -1,7 +1,7 @@
 /** Generative background music: soft pad, warm bass and a pentatonic pluck melody, scheduled ahead on the
  * AudioContext clock. Each lighting preset has its own key, chords and tempo; changes cross over at the next bar.
  * No audio files: everything is synthesised, so there is nothing to license or download. */
-export type MusicMood = 'day' | 'sunset' | 'night';
+export type MusicMood = 'day' | 'sunset' | 'night' | 'xmas' | 'newyear';
 
 interface Mood { bpm: number; root: number; chords: number[][]; scale: number[]; density: number; bright: number }
 // Semitone offsets from the mood's root (MIDI note). Chords are voiced as pad triads.
@@ -12,6 +12,9 @@ const MOODS: Record<MusicMood, Mood> = {
   sunset: { bpm: 72, root: 65, chords: [[0, 4, 7], [-3, 0, 4], [-7, -3, 0], [-5, -1, 2]], scale: [0, 2, 4, 7, 9, 12, 14], density: .48, bright: 1700 },
   // A minor pentatonic, i–VI–III–VII sparse: night by the sea.
   night: { bpm: 64, root: 57, chords: [[0, 3, 7], [-4, 0, 3], [3, 7, 10], [-2, 2, 5]], scale: [0, 3, 5, 7, 10, 12, 15], density: .32, bright: 1200 },
+  // 節慶, own progressions (no existing song). D major I–V–vi–IV, bright bells; E major I–IV–vi–V, lively.
+  xmas: { bpm: 96, root: 62, chords: [[0, 4, 7], [7, 11, 14], [9, 12, 16], [5, 9, 12]], scale: [7, 9, 11, 12, 14, 16, 19, 21], density: .7, bright: 3400 },
+  newyear: { bpm: 104, root: 64, chords: [[0, 4, 7], [5, 9, 12], [9, 12, 16], [7, 11, 14]], scale: [0, 2, 4, 7, 9, 12, 14, 16], density: .72, bright: 3000 },
 };
 const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
 

@@ -149,7 +149,7 @@ it('leaves the U-sofa hollow walkable and seats the plush on a real cushion',()=
  const l=layouts.find(l=>l.code==='SC2002-4')!,f=world.floors.find(f=>f.data.id===l.floorId)!;
  const x0=Math.min(...l.polygon.map(p=>p[0])),z0=Math.min(...l.polygon.map(p=>p[1]));
  const toy=l.items.find(i=>i.kind==='plush-cat')!,wing=l.items.find(i=>i.kind==='sofa-wing'&&i.turn===3)!;
- expect(toy.solid).toBe(false);expect(toy.y).toBeCloseTo(.555,6);
+ expect(toy.solid).toBe(false);expect(toy.y).toBeCloseTo(.475,6);
  const cushion={x:wing.x+.055,z:wing.z,w:wing.d-.22,d:wing.w-.14-.025};
  const bounds=itemBounds(toy);
  expect(bounds[0]).toBeGreaterThan(cushion.x-cushion.w/2);expect(bounds[2]).toBeLessThan(cushion.x+cushion.w/2);

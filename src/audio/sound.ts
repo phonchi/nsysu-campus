@@ -133,13 +133,31 @@ export class CampusSound {
   cue(id: string) {
     if (!this.ctx || !this.enabled) return;
     const ctx = this.ctx, t = ctx.currentTime;
-    const notes: Record<string, number[]> = { whistle: [2350, 2350, 2100], chime: [880, 1320], page: [660], fanfare: [523, 659, 784, 1047], echo: [392, 392, 392], stamp: [196, 1568], shutter: [2093, 1046], monkey: [988, 1319, 988], pop: [880] };
+    if (id === 'boom') { this.boom(); return; }
+    if (id === 'puff') { this.puff(); return; }
+    const notes: Record<string, number[]> = { bell: [1175, 1480, 1760, 2349], tick: [1047], whistle: [2350, 2350, 2100], chime: [880, 1320], page: [660], fanfare: [523, 659, 784, 1047], echo: [392, 392, 392], stamp: [196, 1568], shutter: [2093, 1046], monkey: [988, 1319, 988], pop: [880] };
     (notes[id] ?? [740]).forEach((freq, i) => {
       const o = ctx.createOscillator(), g = ctx.createGain(), at = t + i * (id === 'echo' ? .28 : .11), peak = id === 'echo' ? .12 / (i + 1) : .14;
       o.type = id === 'page' ? 'triangle' : 'sine'; o.frequency.value = freq;
       g.gain.setValueAtTime(.0001, at); g.gain.exponentialRampToValueAtTime(peak, at + .015); g.gain.exponentialRampToValueAtTime(.0001, at + (id === 'fanfare' ? .6 : .45));
       o.connect(g).connect(this.master!); o.start(at); o.stop(at + .7);
     });
+  }
+
+  /** A snowball breaking. */
+  private puff() {
+    const ctx = this.ctx!, at = ctx.currentTime, src = this.noise(.2), f = ctx.createBiquadFilter(), g = ctx.createGain(); f.type = 'lowpass'; f.frequency.value = 1100;
+    g.gain.setValueAtTime(.16, at); g.gain.exponentialRampToValueAtTime(.0001, at + .18); src.connect(f).connect(g).connect(this.master!); src.start(at); src.stop(at + .2);
+  }
+  /** A distant firework: a low thump and a short crackle. */
+  private boom() {
+    const ctx = this.ctx!, at = ctx.currentTime + .35 + Math.random() * .2, o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(95, at); o.frequency.exponentialRampToValueAtTime(42, at + .5);
+    g.gain.setValueAtTime(.0001, at); g.gain.exponentialRampToValueAtTime(.22, at + .02); g.gain.exponentialRampToValueAtTime(.0001, at + .7);
+    o.connect(g).connect(this.master!); o.start(at); o.stop(at + .75);
+    const src = this.noise(.9), f = ctx.createBiquadFilter(), n = ctx.createGain(); f.type = 'bandpass'; f.frequency.value = 2600; f.Q.value = .7;
+    n.gain.setValueAtTime(.0001, at + .1); n.gain.exponentialRampToValueAtTime(.05, at + .3); n.gain.exponentialRampToValueAtTime(.0001, at + .95);
+    src.connect(f).connect(n).connect(this.master!); src.start(at + .1); src.stop(at + 1);
   }
 
   dispose() { this.gen++; this.enabled = false;this.performance?.dispose();this.performance=undefined; this.music?.dispose(); this.music = undefined; void this.ctx?.close(); this.ctx = undefined; }

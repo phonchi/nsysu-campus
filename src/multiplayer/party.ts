@@ -2,11 +2,12 @@ import { Group, Vector3, type Camera, type Scene, type Object3D, type AnimationC
 import { createInvite, inviteFragment, parseInviteFragment, roomCode, type GestureId, type Profile, type Sample } from './protocol';
 import { RoomSession, type RemoteMember } from './session';
 import { WebSocketTransport, type RoomTransport } from './ws-transport';
-import { RemoteAvatar, RemoteAvatarAssets, type RemoteVehicleKind } from './remote-avatar';
+import { RemoteAvatar, RemoteAvatarAssets, type RemoteVehicleKind, type SeatLookup } from './remote-avatar';
 import { canSeePartyPlace, finalMotion, LocalPresence, sampleLocalPresentation, type PartyFloorLookup, type PartyPlace } from './local-presence';
 import { PartyUI, partyDisplayName, partyErrorMessage } from './party-ui';
 import { PALETTES } from '../walk/player-look';
 import type { Avatar } from '../walk/avatar';
+import type { FestivalChange, FestivalRoom } from '../festival/festival';
 import type { MapMarker } from '../walk/minimap';
 import type { MotionMode } from '../world/v12-types';
 import type { V12PresentationContext } from '../walk/v12-runtime';
@@ -20,10 +21,14 @@ interface PartyOptions {
   locate: PartyFloorLookup;
   cloneVehicle?(kind: RemoteVehicleKind): Object3D | undefined;
   clonePaddle?(kind: 'sup'|'kayak'): Object3D | undefined;
+  /** The seat a sitting teammate is on, from this client's own seat registry. */
+  seatAt?: SeatLookup;
   destinationLabel?(carrier: 'bus'|'lift', id: string): string | undefined;
   floorLabel?(building: string, floor?: string, sameBuilding?: boolean): string | undefined;
   hosted?(fragment: string): void;
   finished(message?: string): void;
+  /** The room's 節慶 state changed, or a request of this player was refused. */
+  festival?(change: FestivalChange): void;
   makeTransport?: () => RoomTransport;
 }
 const walkingStates: Record<string,string> = {
@@ -92,6 +97,7 @@ export class WalkParty {
     options.scene.add(this.group);
     this.session = new RoomSession(options.makeTransport ?? (() => new WebSocketTransport(relay)), {
       changed: () => this.reconcile(),
+      festival: change => { if (!this.disposed) options.festival?.(change); },
       update: (id, update) => {
         const ghost = this.ghosts.get(id);
         if (update.kind === 'pose') ghost?.push(update.epoch, update.samples, performance.now());
@@ -123,7 +129,7 @@ export class WalkParty {
     for (const [id, member] of this.session.members) {
       let ghost = this.ghosts.get(id);
       if (!ghost) {
-        ghost = new RemoteAvatar(this.assets, this.options.cloneVehicle, this.options.clonePaddle);
+        ghost = new RemoteAvatar(this.assets, this.options.cloneVehicle, this.options.clonePaddle, this.options.seatAt);
         ghost.root.visible = false;
         this.ghosts.set(id, ghost);
         this.group.add(ghost.root);
@@ -141,6 +147,22 @@ export class WalkParty {
     }
     // Let rAF combine profile, roster and motion updates before touching DOM.
   }
+
+  /** 節慶: the room as the festival sees it. */
+  readonly festivalRoom: FestivalRoom = (session => ({
+    get festival() { return session().festival; }, get serverNow() { return session().serverNow; }, get size() { return session().members.size + 1; },
+    send: op => session().sendFestival(op),
+    name: id => { const m = session().members.get(id); return m && partyDisplayName(m.profile.nickname); },
+  } satisfies FestivalRoom))(() => this.session);
+
+  /** A teammate sits on the seat at `foot`. */
+  seated(foot: Vector3) {
+    for (const { sample: s, away, transit } of this.session.members.values()) if (s && !away && !transit && s.mode === 'walk' && s.anim === 'sit' && Math.hypot(s.p[0] - foot.x, s.p[1] - foot.y, s.p[2] - foot.z) < .4) return true;
+    return false;
+  }
+
+  /** v22 節慶: the teammates in sight. */
+  *heads() { for (const [id, ghost] of this.ghosts) { const bone = ghost.head; if (bone) yield { id, name: this.festivalRoom.name(id) ?? '同行的朋友', bone }; } }
 
   markDiscontinuity() { this.local.markDiscontinuity(); this.options.locate.reset(); }
   get localPlace(): Readonly<PartyPlace> { return this.place; }

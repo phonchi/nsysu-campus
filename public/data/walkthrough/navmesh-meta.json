@@ -1,7 +1,7 @@
 {
   "status": "ready",
   "scope": "campus-science-engineering-v2",
-  "createdAt": "2026-12-06T09:00:01.740Z",
+  "createdAt": "2026-12-30T04:56:03.028Z",
   "agent": {
     "radius": 0.28,
     "height": 1.7
@@ -35,7 +35,7 @@
     "public/data/walkthrough/access-plan.json": "cfca5e8ed8a2066a02c143ad2d9d12bce37c0b173321690d85e3e1983f93c8b8",
     "public/data/walkthrough/campus-structure.json": "66837768376facc0dfe0de7d1069a9c76304a2a3108b1c7d5d8dccf38d9c3e37",
     "src/walk-world.ts": "40f32b6adde0495b57e8332c66a88ab8d169cadc52adb3d4419cca89ab6f9978",
-    "src/world/science-interiors.ts": "cea03648034255a53c2326fa30a91b3ef7c78e40c651ea615869926d8db8028a",
+    "src/world/science-interiors.ts": "02d85712d8f272ac67511b430cf8b98c4759b391421a72f9909f28dd8b79698a",
     "src/walk-types.ts": "aebd9ea6b08c8b80f720dd194167d7ea5c527314df3ffc5b18c3bf3db94cf835",
     "src/walk-nav.ts": "6f058c6dc04ec9f4b7fa08d8d5000b1e884dc42a06cd4734b5e5d285fb166134",
     "tools/bake_walk_nav.ts": "28bbab2ac713b0d77d341c8cae526662c056207d3deb16ea6c088adcb5558a9a",
@@ -66,7 +66,7 @@
     "public/models/landmarks/hamasen-consulate-residence.collision.json": "47661f90f9d300cc74536f23dd8cacf2732d16cdb9397e28fdaa8f531643c886",
     "public/models/landmarks/hamasen-consulate-office.collision.json": "3e0236838cb272cdef6545d89f1e8b94f99f84699697a480d1d99667b3b5ac7c",
     "public/models/landmarks/hamasen-gushan-ferry.collision.json": "ec479bb369c5ba7e1bd49ed42900b02b08bf6e99386427c9e5a973c335ee65c5",
-    "src/world/landmarks.ts": "5239e3d92d12ee6f625eba40a9e424fe1cebcfa3db12293e6a3dfec459fc9084",
+    "src/world/landmarks.ts": "33fbe4af28118006b50e981a6fa4cd82708d5a4efbde44a07f76f7abc56d552f",
     "src/world/tunnel-surface.ts": "b455b79561c897e030ef4b0fb08affeb80216e628cc45545a1a561803491cf03",
     "tests/world-fixture.ts": "afa77556659b9020149c8c6c3591da348d6036ac4c2ead4406755f1cf6fb06e7",
     "src/world/placement-policy.ts": "5364a5c4b8a2aa8c0d425a111743712ae23e67255c3bbc6d66a4806eba245ce6",
@@ -78,7 +78,7 @@
     "src/world/bounds.ts": "cf88dede246a5acdb05d62b8011bf5d48d66d951c0bc27990dd1735ea2f7e0be",
     "src/world/props.ts": "efcaa8dc3da755e8d25519b69b28d14213acab6bbd94279785ff1e8c62d3ba74",
     "src/world/v12-surfaces.ts": "cf69602f9f0417205ff48af4b8a6b08ee9e6346b2df05fd8d47760efda0669da",
-    "src/world/sports-field.ts": "ab6fd3d6f1327f3bdebb36ea44a9034b640b5a5cdd602cefb6aa667bfa3544bf",
+    "src/world/sports-field.ts": "f363c3a6ed35edfa616c35a7e4f9fc17a7ca5728310dd77356ab47af04142200",
     "src/walk/v12-data.ts": "f86dad35b41990cd002f3a9ffba9789bdab8f1c8a53a44da2671f785a06056cc",
     "src/walk/v12-geometry.ts": "db77f03faaa1b138e1ca20fa9d66baaae75969421c6f9021e19876730abe3591",
     "public/data/sea.json": "38353577d21f6b24cc999fcc4915ab04d37165e8a246899a94b73f08bdf869b7",

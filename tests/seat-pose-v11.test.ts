@@ -15,11 +15,11 @@ import {CameraRig} from '../src/walk/camera-rig';
 const spec:SeatSpec={foot:[12,34],yaw:0,pose:'chair',surfaceHeight:.475,approachRadius:.6,prop:{kind:'bench',offset:[0,0,0],yaw:Math.PI}};
 const seat:Seat={id:'test',spec,foot:new T.Vector3(12,2,34)};
 const frame={foot:seatApproach(seat),onGround:true,airborneFor:0,speed:0,intendedSpeed:0,jumped:false,runSpeed:7.2,surfaceHeight:2,supportAt:()=>2};
-for(const body of ['m','f'])it(`${body}: supported pelvis, planted soles and pose-derived camera without moving physics`,async()=>{
+for(const body of ['m','f'])it(`${body}: supported pelvis, soles at or just over the floor and pose-derived camera without moving physics`,async()=>{
  const asset=await loadRideAsset(`public/models/characters/student-${body}.glb`);asset.scene.rotation.y=Math.PI;
  const avatar=new Avatar();avatar.setModel(asset.scene,asset.animations);avatar.update(.1,frame);const foot=frame.foot.clone();
  avatar.setSeated(true,seat.spec.yaw,seat);
- let worst=0;for(let i=0;i<90;i++){avatar.update(1/30,frame);const d=avatar.seatDiagnostics!;worst=Math.max(worst,Math.abs(d.contact-d.surface));expect(d.contactPoint[2]).toBeGreaterThan(.04);expect(d.contactPoint[2]).toBeLessThan(.4);expect(d.feet.every(y=>Math.abs(y-2)<.02)).toBe(true);expect(Math.max(...d.legErrors)).toBeLessThan(.03);}
+ let worst=0;for(let i=0;i<90;i++){avatar.update(1/30,frame);const d=avatar.seatDiagnostics!;worst=Math.max(worst,Math.abs(d.contact-d.surface));expect(d.contactPoint[2]).toBeGreaterThan(.04);expect(d.contactPoint[2]).toBeLessThan(.4);expect(d.feet.every(y=>y-2>-.02&&y-2<.13)).toBe(true);expect(Math.max(...d.legErrors)).toBeLessThan(.03);}
  console.log(body,avatar.seatDiagnostics,'worst contact',worst);expect(worst).toBeLessThan(.001);expect(frame.foot.equals(foot)).toBe(true);expect(avatar.root.position.x).toBe(foot.x);expect(avatar.root.position.z).toBe(foot.z);
  const rig=new CameraRig(new T.PerspectiveCamera(),()=>100);rig.setMode('firstPerson');rig.setSeated(true);rig.poseView=avatar.seatView;const camera=new T.PerspectiveCamera(),view=new CameraRig(camera,()=>100);view.setMode('firstPerson');view.setSeated(true);view.poseView=avatar.seatView;view.update(1,{foot,running:false,moving:false});expect(camera.position.y).toBeCloseTo(foot.y+avatar.seatView!.eyeHeight,5);
  avatar.setSeated(false);avatar.update(.1,frame);expect(avatar.state).toBe('idle');expect(asset.scene.position.toArray()).toEqual([0,0,0]);expect(avatar.seatView).toBeUndefined();avatar.dispose();

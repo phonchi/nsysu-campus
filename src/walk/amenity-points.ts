@@ -45,10 +45,10 @@ export function propPoints(spots: readonly Spot[]): AmenityPoint[] {
     if (s.kind === 'bench') { const seat = benchSeatSpec(s.x, s.z, s.ry, { depth: .22 * scale, surfaceHeight: .475 * scale }); out.push({ id, kind: 'sit', label: '坐下・長椅', position: seat.foot, seat, entry: LIFE_ENTRIES.bench }); }
     else if (s.kind === 'parasol_table') {
       // Four stools around the table (models/props/parasol_table.glb: 0.9 m out, top 0.46 m), each facing the table.
-      [[-.9, 0], [.9, 0], [0, -.9], [0, .9]].forEach(([lx, lz], k) => out.push(propSeat(s, `${id}:${k}`, lx, lz, -lx / .9, -lz / .9, .46, '坐下・陽傘桌', LIFE_ENTRIES.parasol)));
+      [[-.9, 0], [.9, 0], [0, -.9], [0, .9]].forEach(([lx, lz], k) => out.push(propSeat(s, `${id}:${k}`, lx, lz, -lx / .9, -lz / .9, .46, '坐下・陽傘桌', LIFE_ENTRIES.parasol, FORWARD.stool)));
     } else if (s.kind === 'umbrella_set') {
       // Two loungers beside the pole (boards 0.6 m wide at x ±0.9, top 0.34 m): sit on the outer edge, feet on the sand.
-      [-1, 1].forEach((side, k) => out.push(propSeat(s, `${id}:${k}`, side * 1.02, -.2, side, 0, .34, '坐下・躺椅', LIFE_ENTRIES.lounger)));
+      [-1, 1].forEach((side, k) => out.push(propSeat(s, `${id}:${k}`, side * 1.02, -.2, side, 0, .34, '坐下・躺椅', LIFE_ENTRIES.lounger, FORWARD.lounger)));
     }
     else if (s.kind === 'vending') out.push({ id, kind: 'order', label: '買飲料・販賣機', position, radius: 1.9, entry: LIFE_ENTRIES.vending, items: ['一瓶飲料'], text: '投幣買了{item}。（示意）' });
     else if (s.kind === 'coffee_cart') out.push({ id, kind: 'order', label: '買咖啡・咖啡車', position, radius: 2.5, entry: LIFE_ENTRIES.coffeeCart, items: ['一杯咖啡'], text: '在咖啡車買了{item}。（示意）' });
@@ -56,17 +56,19 @@ export function propPoints(spots: readonly Spot[]): AmenityPoint[] {
   });
   return out;
 }
+/** Drawn offsets of the seated body (SeatSpec.forward), chosen with tests/seat-clipping.test.ts for both bodies. */
+const FORWARD = { chair: .1, bench: .1, entrance: .1, sofa: .2, stool: .12, lounger: 0 } as const;
 /** A seat that is part of a placed prop. (lx, lz) are the hips in the prop's frame, (fx, fz) the way the sitter looks;
  * the prop is turned by `ry` about Y and scaled by `s`, exactly as `addProps` places its model. */
-function propSeat(s: Spot, id: string, lx: number, lz: number, fx: number, fz: number, top: number, label: string, entry: LifeEntry): AmenityPoint {
+function propSeat(s: Spot, id: string, lx: number, lz: number, fx: number, fz: number, top: number, label: string, entry: LifeEntry, forward: number): AmenityPoint {
   const scale = s.s ?? 1, c = Math.cos(s.ry), n = Math.sin(s.ry), turn = (x: number, z: number): [number, number] => [x * c + z * n, -x * n + z * c];
   const [hx, hz] = turn(lx * scale, lz * scale), [wx, wz] = turn(fx, fz);
-  const seat: SeatSpec = { foot: [s.x + hx + wx * .22, s.z + hz + wz * .22], yaw: Math.atan2(-wx, -wz), pose: 'chair', surfaceHeight: top * scale, approachRadius: 1.3 };
+  const seat: SeatSpec = { foot: [s.x + hx + wx * .22, s.z + hz + wz * .22], yaw: Math.atan2(-wx, -wz), pose: 'chair', surfaceHeight: top * scale, approachRadius: 1.3, forward };
   return { id, kind: 'sit', label, position: seat.foot, seat, entry };
 }
 /** Entrance benches of walk-art (`art.userData.benchSpots`): board centre, open side on +Z, board top .51 m. */
 export function entranceBenchPoints(spots: readonly (readonly [number, number])[]): AmenityPoint[] {
-  return spots.map(([x, z], i) => { const seat = benchSeatSpec(x, z, 0, { depth: .3, surfaceHeight: .51 }); return { id: `bench:${i}`, kind: 'sit', label: '坐下・長椅', position: seat.foot, seat, entry: LIFE_ENTRIES.entranceBench }; });
+  return spots.map(([x, z], i) => { const seat: SeatSpec = { ...benchSeatSpec(x, z, 0, { depth: .3, surfaceHeight: .51 }), forward: FORWARD.entrance }; return { id: `bench:${i}`, kind: 'sit', label: '坐下・長椅', position: seat.foot, seat, entry: LIFE_ENTRIES.entranceBench }; });
 }
 /** The authored seats that are already in the registry. NPCs keep their claim: an occupied seat is not offered. */
 export function storySeatPoints(specs: Readonly<Record<string, SeatSpec>>): AmenityPoint[] {
@@ -83,10 +85,10 @@ export function interiorPoints(sources: readonly InteriorSource[], frame: Matrix
     /** The room outline in world XZ: a point is used from inside its own room, not through a wall. */
     const room = layout.polygon.map(([x, z]): [number, number] => { const p = world(x, 0, z); return [p.x, p.z]; }), first = out.length;
     /** Seat whose sitter's hips are at local (lx, lz) of the item; the sitter looks along the item's local -Z. */
-    const seatOf = (item: InteriorItem, lx: number, lz: number, surfaceHeight: number, approachRadius: number): SeatSpec => {
+    const seatOf = (item: InteriorItem, lx: number, lz: number, surfaceHeight: number, approachRadius: number, forward: number = FORWARD.chair): SeatSpec => {
       const a = item.turn * Math.PI / 2, c = Math.cos(a), s = Math.sin(a), fz = lz - .22; // feet are .22 m in front of the hips
       const foot = world(item.x + lx * c + fz * s, item.y, item.z - lx * s + fz * c), back = new Vector3(s, 0, c).transformDirection(frame);
-      return { foot: [foot.x, foot.z], y: foot.y, yaw: Math.atan2(back.x, back.z), pose: 'chair', surfaceHeight, approachRadius };
+      return { foot: [foot.x, foot.z], y: foot.y, yaw: Math.atan2(back.x, back.z), pose: 'chair', surfaceHeight, approachRadius, forward };
     };
     const sit = (item: InteriorItem, seat: SeatSpec, label: string, entry: LifeEntry, extra: Partial<AmenityPoint> = {}, suffix = '') =>
       out.push({ id: item.id + suffix, kind: 'sit', label, position: [seat.foot[0], seat.y!, seat.foot[1]], seat, entry, ...extra });
@@ -102,11 +104,12 @@ export function interiorPoints(sources: readonly InteriorSource[], frame: Matrix
         else sit(item, seat, '坐下・椅子', LIFE_ENTRIES.chair);
       } else if (item.kind === 'lecture-seat') sit(item, seatOf(item, 0, .12, .505, 3.2), '坐下・階梯座', LIFE_ENTRIES.lecture);
       else if (item.kind === 'sofa-back' || item.kind === 'sofa-wing' || item.kind === 'sofa') {
-        const xs = item.kind === 'sofa-back' ? [-1, 0, 1].map(k => k * (item.w - .4) / 3) : item.kind === 'sofa' ? [-item.w / 4, item.w / 4] : [0];
+        // The lounge's long sofa: one place on each side of the coffee table. Its corners belong to the side sofas (no room for legs).
+        const xs = item.kind === 'sofa-back' ? [-.64, .64] : item.kind === 'sofa' ? [-item.w / 4, item.w / 4] : [0];
         xs.forEach((lx, k) => {
           const a = item.turn * Math.PI / 2, x = item.x + lx * Math.cos(a), z = item.z - lx * Math.sin(a);
           if (cats.some(cat => Math.hypot(cat.x - x, cat.z - z) < .5)) return; // the plush cat keeps its cushion
-          sit(item, seatOf(item, lx, -.055, .555, 1.6), '坐下・沙發', LIFE_ENTRIES.sofa, {}, `:${k}`);
+          sit(item, seatOf(item, lx, -.055, .475, 1.6, FORWARD.sofa), '坐下・沙發', LIFE_ENTRIES.sofa, {}, `:${k}`);
         });
       } else if (layout.use === 'math-library' && item.kind === 'bookcase') out.push({ id: item.id, kind: 'book', label: '借書・書架', position, radius: 1.5, entry: LIFE_ENTRIES.borrow, items: BOOKS, text: '從書架借到{item}。（示意）' });
       else if (layout.use === 'math-library' && item.kind === 'computer') out.push({ id: item.id, kind: 'computer', label: '用電腦・查館藏', position, radius: 1.6, entry: LIFE_ENTRIES.catalogue, screen: CATALOGUE_SCREEN });
@@ -127,7 +130,7 @@ export function roomChairPoints(chairs: readonly RoomChair[], floorY: number, fr
     const hips = new Vector3(chair.x, floorY, chair.z).applyMatrix4(frame), foot: [number, number] = [hips.x - back.x * .22, hips.z - back.z * .22];
     const room = chair.polygon.map(([x, z]): [number, number] => { const p = new Vector3(x, 0, z).applyMatrix4(frame); return [p.x, p.z]; });
     return { id: chair.id, kind: 'sit', label: '坐下・椅子', position: [foot[0], floorY, foot[1]], entry: LIFE_ENTRIES.chair, room,
-      seat: { foot, y: floorY, yaw, pose: 'chair', surfaceHeight: .49, approachRadius: 1.3 } };
+      seat: { foot, y: floorY, yaw, pose: 'chair', surfaceHeight: .49, approachRadius: 1.3, forward: FORWARD.chair } };
   });
 }
 

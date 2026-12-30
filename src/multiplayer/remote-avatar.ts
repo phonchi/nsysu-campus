@@ -7,7 +7,7 @@ import { toonify } from '../render/toon';
 import { resolveAvatarClips, ONE_SHOT, type AvatarState } from '../walk/avatar-clips';
 import { attachPaddle } from '../walk/watercraft';
 import { PALETTES, recolor } from '../walk/player-look';
-import { ChairPose } from '../world/seats';
+import { ChairPose, type Seat } from '../world/seats';
 import type { GestureId, Profile, Sample } from './protocol';
 
 type Body = Profile['body'];
@@ -242,6 +242,9 @@ function poseClip(sample: Sample, vehicle?: RemoteVehicleKind): string {
 }
 
 /** The world and input remain local. This object owns only presentation of one room member. */
+/** The registered seat at a sample's position; undefined when this client does not know one there. */
+export type SeatLookup = (p: readonly [number, number, number]) => Seat | undefined;
+
 export class RemoteAvatar {
   readonly root = new T.Group();
   private readonly assets: RemoteAvatarAssets;
@@ -249,6 +252,9 @@ export class RemoteAvatar {
   private profileKey = '';
   private loading?: Promise<void>;
   private figure?: Figure;
+  private headBone?: T.Object3D;
+  /** v22 節慶: where a hat goes; undefined while the figure is not drawn. */
+  get head() { return this.root.visible && this.figure ? this.headBone ??= this.figure.model.getObjectByName('Head') : undefined; }
   private current?: T.AnimationAction;
   private currentState?: string;
   private fallback?: T.Mesh<T.CapsuleGeometry, T.MeshBasicMaterial>;
@@ -269,11 +275,18 @@ export class RemoteAvatar {
   /** Seated pelvis height of this figure on the Sit clip; the sender lowered its root by the same amount. */
   private helmOffset?: number;
   private sitSeconds = 0;
+  /** Contact correction of a teammate on a bench or chair, the same one the local player and the NPCs use. */
+  private chair?: ChairPose;
+  private held?: { at: string; seconds: number; kept?: boolean };
+  private readonly seatPoint = new T.Vector3();
+  private chairSeat?: { key: string; seat: Seat };
+  private readonly seatAt?: SeatLookup;
   // bicycle.glb saddle marker, plus the same 7 cm pelvis clearance as RideRig.
   private readonly seatTarget = new T.Vector3(0, .815, .02);
   private readonly hipPoint = new T.Vector3();
 
-  constructor(assets: RemoteAvatarAssets, cloneVehicle?: CloneProp<RemoteVehicleKind>, clonePaddle?: CloneProp<CraftKind>) {
+  constructor(assets: RemoteAvatarAssets, cloneVehicle?: CloneProp<RemoteVehicleKind>, clonePaddle?: CloneProp<CraftKind>, seatAt?: SeatLookup) {
+    this.seatAt = seatAt;
     this.assets = assets;
     this.cloneVehicle = cloneVehicle;
     this.clonePaddle = clonePaddle;
@@ -482,6 +495,7 @@ export class RemoteAvatar {
     } else {
       this.gesturePlayback = undefined;
     }
+    this.chair?.release(); // the mixer must start from the untouched skeleton
     if (!this.gesturePlayback || a.mode !== 'walk') this.play(clip);
     this.figure.mixer.update(dt);
     const {model, origin, hips} = this.figure;
@@ -491,6 +505,19 @@ export class RemoteAvatar {
       this.root.worldToLocal(hips.getWorldPosition(this.hipPoint));
       model.position.add(this.hipPoint.subVectors(this.seatTarget, this.hipPoint));
     } else model.position.copy(origin);
+    // 'sit' is also the stand-in clip of the bike and the dinghy: only someone on foot is on a chair.
+    if (!kind && a.mode === 'walk' && a.anim === 'sit' && this.currentState === 'sit') {
+      const seat = this.seatFor(a);
+      const chair = this.chair ??= new ChairPose(model, this.root), at = `${this.chairSeat!.key}:${a.yaw}`;
+      // Solve while the cross-fade into Sit and the last step last; then hold the result.
+      if (this.held?.at !== at) this.held = { at, seconds: 0 };
+      this.held.seconds += dt;
+      if (this.held.kept) chair.reapply();
+      else {
+        chair.apply(seat, seat.foot, (_x, _z, y) => y);
+        if (this.held.seconds > .5 && this.root.position.distanceToSquared(this.seatPoint.fromArray(a.p)) < 1e-6) { chair.keep(); this.held.kept = true; }
+      }
+    } else this.held = undefined;
     if (kind === 'sup' || kind === 'kayak') this.presentPaddle(kind, now, this.figure);
     if (kind !== 'sail') this.sitSeconds = 0;
     if (kind === 'sail' && this.vehicle) {
@@ -503,7 +530,20 @@ export class RemoteAvatar {
     }
   }
 
+  private seatFor(a: Sample): Seat {
+    const key = a.p.join();
+    if (this.chairSeat?.key !== key) {
+      const seat = this.seatAt?.(a.p) ?? { id: '', foot: new T.Vector3(...a.p),
+        spec: { foot: [a.p[0], a.p[2]] as [number, number], y: a.p[1], yaw: a.yaw, pose: 'chair' as const, surfaceHeight: .475, approachRadius: 1 } };
+      this.chairSeat = { key, seat };
+    }
+    return this.chairSeat.seat;
+  }
+
   private clearFigure() {
+    this.chair?.dispose();
+    this.chair = undefined;
+    this.held = this.headBone = undefined;
     this.clearPaddle();
     this.helmOffset = undefined;
     this.sitSeconds = 0;

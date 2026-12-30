@@ -1,5 +1,6 @@
 import { VERSION, MAX_SAMPLES, AWAY_MS, REMOVE_MS, createResumeToken, normalizeSample, validInviteFormat, type Invite, type Member, type Message, type Profile, type Sample, type Update } from './protocol.ts';
 import type { RoomTransport } from './ws-transport.ts';
+import { emptyFestival, type FestivalOp, type FestivalState, type Refusal } from '../festival/state.ts';
 
 export interface SessionClock {
   now(): number; // local milliseconds for scheduling and connection health
@@ -22,6 +23,8 @@ export interface SessionEvents {
   changed?(): void;
   /** Ordered, current-epoch updates. The renderer may buffer all accepted pose samples. */
   update?(id: string, update: Update): void;
+  /** The room's festival changed (`by`: member id), or a request of this player was refused. */
+  festival?(change: { state: FestivalState; by?: string; op?: FestivalOp; refused?: Refusal }): void;
 }
 
 export { AWAY_MS, REMOVE_MS } from './protocol.ts';
@@ -68,6 +71,11 @@ export class RoomSession {
   private eventSeq = 0;
   private sample?: Sample;
   private transit?: Transit;
+  /** Last festival state of the room; undefined until the first roster. */
+  festival?: FestivalState;
+  private readonly festivalOps: FestivalOp[] = [];
+  private readonly clockSamples: { rtt: number; offset: number }[] = [];
+  private clockOffset?: number;
 
   constructor(makeTransport: () => RoomTransport, events: SessionEvents = {}, clock = systemClock) {
     this.makeTransport = makeTransport;
@@ -134,6 +142,10 @@ export class RoomSession {
     this.pending.clear();
     this.batch.length = 0;
     this.latestGesture = undefined;
+    this.festival = undefined;
+    this.festivalOps.length = 0;
+    this.clockSamples.length = 0;
+    this.clockOffset = undefined;
   }
 
   private connectionLost() {
@@ -189,6 +201,8 @@ export class RoomSession {
   setHidden(hidden: boolean) {
     if (hidden === this.hidden) return;
     this.hidden = hidden;
+    // The clock may have stood still in the background: measure it again at once.
+    if (!hidden) { this.clockSamples.length = 0; this.lastProbe = -Infinity; }
     if (hidden) {
       if (this.phase === 'joined') this.send({kind:'heartbeat', away:true});
       this.hiddenAt = this.clock.now();
@@ -301,15 +315,42 @@ export class RoomSession {
     this.flush();
   }
 
+  /** The relay's clock (epoch ms), from the round trip with the least delay. Undefined until the relay has told the time. */
+  get serverNow() { return this.clockOffset === undefined ? undefined : this.clock.now() + this.clockOffset; }
+
+  /** `rtt` undefined: a roster's time stamp, late by an unknown one-way delay. It serves until the first echo. */
+  private syncClock(now: number, rtt?: number) {
+    const local = this.clock.now();
+    if (rtt === undefined) { if (!this.clockSamples.length) this.clockOffset = now - local; return; }
+    // A phone that slept: its clock stood still, so the old samples are wrong by more than any delay explains.
+    if (this.clockOffset !== undefined && this.clockSamples.length && Math.abs(now + rtt / 2 - local - this.clockOffset) > rtt + 1000) this.clockSamples.length = 0;
+    this.clockSamples.push({ rtt, offset: now + rtt / 2 - local });
+    if (this.clockSamples.length > 8) this.clockSamples.shift();
+    this.clockOffset = this.clockSamples.reduce((a, b) => b.rtt < a.rtt ? b : a).offset;
+  }
+
+  /** Ask the room for a festival change. The answer arrives through `events.festival`. */
+  sendFestival(op: FestivalOp) {
+    if (!this.active() || !this.festival || this.festivalOps.length >= 4) return false;
+    this.festivalOps.push(op);
+    this.flush();
+    return true;
+  }
+
   /** One coalescing slot per kind, in request order. A saturated sender retains the final state. */
   private flush() {
     if (!this.active()) return;
     const now = this.clock.now();
     // A moving solo player also needs a response, even while transmitting poses continuously.
-    if (now - this.lastProbe >= this.idleIntervalMs &&
-        (now - this.lastPresence >= this.idleIntervalMs || now - this.lastReceived >= this.idleIntervalMs)) {
-      if (this.send({ kind: 'heartbeat' }) !== 'sent') return;
+    // The first few also measure the relay's clock; later ones keep it measured.
+    if (now - this.lastProbe >= (this.clockOffset === undefined ? Infinity : this.clockSamples.length < 3 ? 1000 : 30_000) || (now - this.lastProbe >= this.idleIntervalMs &&
+        (now - this.lastPresence >= this.idleIntervalMs || now - this.lastReceived >= this.idleIntervalMs))) {
+      if (this.send({ kind: 'heartbeat', t: now }) !== 'sent') return;
       this.lastProbe = this.lastPresence = now;
+    }
+    while (this.festivalOps.length) {
+      if (this.send({ kind: 'festival', baseRev: this.festival?.rev ?? 0, op: this.festivalOps[0] }) === 'deferred') return;
+      this.festivalOps.shift();
     }
     for (const kind of this.pending) {
       let message: Message;
@@ -382,7 +423,24 @@ export class RoomSession {
     if (this.phase !== 'joined') return;
     // A welcome alone cannot reset backoff: a broken connection may close immediately after it.
     if (now - this.joinedAt >= REMOVE_MS) this.attempt = 0;
+    if (message.kind === 'heartbeat' && message.now !== undefined) {
+      if (message.t !== undefined && message.t <= now) this.syncClock(message.now, now - message.t);
+      return;
+    }
+    if (message.kind === 'festival') {
+      if (!('state' in message)) return;
+      this.syncClock(message.now);
+      this.festival = message.state; // the socket keeps the relay's order, so the last one is the current one
+      this.events.festival?.({ state: message.state, by: message.from, op: message.op, refused: message.refused });
+      return;
+    }
     if (message.kind === 'roster') {
+      if (message.now !== undefined) {
+        this.syncClock(message.now);
+        const known = this.festival, state = message.festival ?? emptyFestival();
+        // After a reconnect too, whatever this tab still held.
+        if (!known || state.rev !== known.rev) { this.festival = state; this.events.festival?.({ state }); }
+      }
       this.needsSync = false;
       const roster = new Set(message.members.map(member => member.id));
       for (const id of this.members.keys()) if (!roster.has(id)) this.members.delete(id);

@@ -166,7 +166,8 @@ def parasol_table():
     p = [cyl((0, 0, .72), .55, .05, C['white'], seg=12), cyl((0, 0, .36), .05, .72, C['metal']), cyl((0, 0, 1.3), .03, 2.0, C['metal']), cyl((0, 0, 2.2), 1.2, .35, C['blue'], seg=8, r2=.04)]
     for k in range(4):
         a = k / 4 * math.tau; x, y = math.cos(a) * .9, math.sin(a) * .9
-        p += [box((x, y, .44), (.42, .42, .04), C['white']), box((x * 1.22, y * 1.22, .7), (.42 if abs(y) < .1 else .05, .42 if abs(x) < .1 else .05, .5), C['white'])]
+        across = abs(y) < .1  # stool on the x axis: its backrest is thin in x, wide in y
+        p += [box((x, y, .44), (.42, .42, .04), C['white']), box((x * 1.22, y * 1.22, .7), (.05 if across else .42, .42 if across else .05, .5), C['white']), cyl((x, y, .21), .03, .42, C['metal'], seg=6)]
     return p
 
 def return_box():

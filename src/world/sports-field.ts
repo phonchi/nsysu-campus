@@ -50,10 +50,9 @@ function batchMarkings(display: T.Group, markings: T.Line<T.BufferGeometry,T.Lin
  }
 }
 
-function addFence(display:T.Group,collision:T.Group,polygon:Point2[],y:number) {
+function addFence(display:T.Group,collision:T.Group,polygon:Point2[],y:number,panels:Fitting[]) {
  polygon.forEach((a,i)=>{
   const b=polygon[(i+1)%polygon.length],len=Math.hypot(b[0]-a[0],b[1]-a[1]);
-  const panels:Fitting[]=[];
   for(let d=0;d<len;d+=3){
    if(i===0&&Math.abs(d-len/2)<2)continue;
    const x=a[0]+(b[0]-a[0])*d/len,z=a[1]+(b[1]-a[1])*d/len;
@@ -65,20 +64,20 @@ function addFence(display:T.Group,collision:T.Group,polygon:Point2[],y:number) {
    m.material.opacity=.23;
    panels.push(m);
   }
-  if(panels.length<2)return;
-  // Keep transparent sides as separate render items for depth sorting.
-  const geometry=mergeFittings(panels,false);
-  if(!geometry)return;
-  const batch=new T.Mesh(geometry,panels[0].material);
-  batch.name='Sports fence panels';
-  display.remove(...panels);
-  display.add(batch);
  });
+}
+/** Every fence panel is the same faint colour, so blending does not depend on their order: without depth writes one draw
+ * holds them all (each side used to be its own draw, 23 seen from the hill). */
+function mergeFences(display:T.Group,panels:Fitting[]) {
+ const geometry=panels.length?mergeFittings(panels,false):undefined;if(!geometry)return;
+ const batch=new T.Mesh(geometry,panels[0].material);batch.material.depthWrite=false;batch.name='Sports fence panels';
+ display.remove(...panels);display.add(batch);
 }
 
 /** All surfaces/colliders use the same world coordinates; pools are carved before terrain builds. */
 export function buildSportsField(data:SportsData|undefined,waters:WaterBodySpec[],fitness:FitnessData|undefined,height:(x:number,z:number)=>number){
  const display=new T.Group(),collision=new T.Group();display.name='v12 運動區';
+ const panels:Fitting[]=[];
  for(const f of data?.facilities??[]){
   if(!validFacility(f)){(display.userData.issues??=[]).push('略過不完整場地 '+String(f?.id??''));continue;}
   if(f.kind.includes('pool')||f.kind==='site'||f.id.includes('candidate'))continue;const b=bounds(f.polygon),size=b.getSize(new T.Vector2()),center=b.getCenter(new T.Vector2()),y=f.surfaceY??height(center.x,center.y)+.025;
@@ -104,7 +103,7 @@ export function buildSportsField(data:SportsData|undefined,waters:WaterBodySpec[
    for(let lane=0;lane<=(t?.laneCountEstimate??8);lane++){const radius=r+lane*1.16,pts:Point2[]=[];for(let j=0;j<=32;j++){const a=Math.PI+j*Math.PI/32;pts.push([c[0]+Math.cos(a)*radius,c[1]-straight/2+Math.sin(a)*radius]);}for(let j=0;j<=32;j++){const a=j*Math.PI/32;pts.push([c[0]+Math.cos(a)*radius,c[1]+straight/2+Math.sin(a)*radius]);}line(display,[...pts,pts[0]],y+.03);}
   }
   if(f.id.includes('stand'))for(let i=0;i<8;i++)box(display,collision,Math.max(1,size.x/8),.28*(i+1),size.y, b.min.x+(i+.5)*size.x/8,y+.14*(i+1),center.y,'#b6b9b1');
-  if(f.fence!==false&&['tennis','baseball','softball','skating','skating_rink'].includes(f.kind))addFence(display,collision,f.polygon,y);
+  if(f.fence!==false&&['tennis','baseball','softball','skating','skating_rink'].includes(f.kind))addFence(display,collision,f.polygon,y,panels);
   if(['track','tennis','basketball'].includes(f.kind))for(const x of [b.min.x-1,b.max.x+1]){box(display,collision,.16,6,.16,x,y+3,b.min.y,'#6d7774');box(display,collision,.9,.15,.4,x,y+6,b.min.y,'#e9d8a4',false);}
  }
  for(const w of waters.filter(w=>w.kind==='pool')){
@@ -116,6 +115,7 @@ export function buildSportsField(data:SportsData|undefined,waters:WaterBodySpec[
   for(const x of [cc.x-shade/2,cc.x+shade/2])for(const z of [b.min.y-.25,b.max.y+.25])box(display,collision,.12,3.5,.12,x,w.surfaceY+1.7,z,'#c0c7bd');
  }
  for(const f of fitness?.scenes??[]){const floor=slab(f.polygon,f.floorY,'#c9b697');display.add(floor);collision.add(floor.clone());f.polygon.forEach((a,i)=>{const b=f.polygon[(i+1)%f.polygon.length],len=Math.hypot(b[0]-a[0],b[1]-a[1]),m=box(display,collision,len,3,.12,(a[0]+b[0])/2,f.floorY+1.5,(a[1]+b[1])/2,'#d8d0c0');m.rotation.y=-Math.atan2(b[1]-a[1],b[0]-a[0]);collision.children.at(-1)!.rotation.copy(m.rotation);});}
+ mergeFences(display,panels);
  const opaqueFittings=display.children.filter((object):object is Fitting=>
   object instanceof T.Mesh && (object.geometry instanceof T.BoxGeometry || object.geometry instanceof T.TorusGeometry)
   && object.material instanceof T.MeshStandardMaterial && !object.material.transparent);

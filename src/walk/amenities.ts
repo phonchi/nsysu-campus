@@ -62,6 +62,8 @@ export interface AmenityPorts {
   /** A campus activity, a ride or anything else that must not be interrupted by sitting down. */
   busy?(): boolean;
   /** On the bike: no point is offered and none can be used; the gestures of ordering and borrowing need both feet down. */
+  /** A teammate sits here already: two bodies never share a chair. */
+  taken?(foot: Vector3): boolean;
   riding?(): boolean;
   gesture?(id: 'wave' | 'bow' | 'thumbsUp'): void;
   cue?(id: string): void;
@@ -227,7 +229,7 @@ export class Amenities {
       let point: Vector3;
       if (p.seatId) {
         if (busy || !seats?.available(p.seatId, 'player')) continue;
-        const seat = seats.get(p.seatId); if (!seat || Math.abs(foot.y - seat.foot.y) >= .2) continue;
+        const seat = seats.get(p.seatId); if (!seat || Math.abs(foot.y - seat.foot.y) >= .2 || this.ports.taken?.(seat.foot)) continue;
         point = seat.foot.clone();
       } else {
         // An authored height is exact (a storey is 3.6 m); a terrain height may sit under a plaza or steps.

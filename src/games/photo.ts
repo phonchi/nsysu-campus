@@ -11,6 +11,8 @@ export interface PhotoDeps {
   ground(x: number, z: number): number;
   sweep?: Sweep;
   setSky(p: 'day' | 'sunset' | 'night'): void;
+  /** Second line of the mark (節慶 name and date). */
+  caption?(): string | undefined;
   sky(): string;
   cue(id: string): void;
   saved(): void;
@@ -133,6 +135,8 @@ export class PhotoMode {
       g.font = `700 ${s}px "Noto Sans TC",sans-serif`; g.textAlign = 'right'; g.textBaseline = 'bottom';
       g.fillStyle = 'rgba(0,0,0,.35)'; g.fillText('山海之間・走進中山', c.width - s + 2, c.height - s * .8 + 2);
       g.fillStyle = '#fbf6ea'; g.fillText('山海之間・走進中山', c.width - s, c.height - s * .8);
+      const caption = this.d.caption?.();
+      if (caption) { g.font = `600 ${Math.round(s * .72)}px "Noto Sans TC",sans-serif`; g.fillStyle = 'rgba(0,0,0,.35)'; g.fillText(caption, c.width - s + 2, c.height - s * 2.1 + 2); g.fillStyle = '#ffd98a'; g.fillText(caption, c.width - s, c.height - s * 2.1); }
     }
     this.d.cue('shutter');
     this.d.host.classList.add('photo-flash'); window.setTimeout(() => this.d.host.classList.remove('photo-flash'), 160);

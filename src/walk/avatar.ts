@@ -141,6 +141,7 @@ export class Avatar {
   }
 
   get hasAnimations() { return this.actions.size > 0; }
+  get headBone() { return this.head; }
   get heading() { return this.facing; }
 
   /** Instantly face a direction (after teleports or cut-scenes). */

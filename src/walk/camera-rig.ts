@@ -14,6 +14,8 @@ const PIVOT_REFERENCE_DT = 1 / 60;
 const PIVOT_REFERENCE_BLEND = damp(PIVOT_HORIZONTAL_RATE, PIVOT_REFERENCE_DT);
 const PIVOT_REFERENCE_LAG = PIVOT_REFERENCE_DT * (1 - PIVOT_REFERENCE_BLEND) / PIVOT_REFERENCE_BLEND;
 const PIVOT_CLEARANCE = .01;
+/** Arm length that shows a seated person whole (the body starts to fade below 1.2 m). */
+const SEATED_ARM = 2.4;
 
 export type CameraMode = 'follow' | 'free' | 'firstPerson';
 export const CAMERA_MODE_KEY = 'nsysu-walk-camera-mode-v11';
@@ -111,7 +113,29 @@ export class CameraRig {
   private seatedHeading?:number;
   setSeated(seated:boolean,heading?:number){
     if(this.seated&&!seated)this.protect();
-    this.seated=seated;this.seatedHeading=seated?heading:undefined;
+    this.seated=seated;this.seatedHeading=seated?heading:undefined;this.pickSeatedView=seated&&heading===undefined;
+  }
+  private pickSeatedView=false;
+  /** Camera arm that is free around `origin` when looking along `yaw` with the current pitch. */
+  freeArm(origin:Vector3,yaw:number,wanted=this.distance){
+    const c=Math.cos(this.pitch),end=origin.clone().add(new Vector3(Math.sin(yaw)*c,-Math.sin(this.pitch),Math.cos(yaw)*c).multiplyScalar(wanted));
+    const wide=this.sweep(origin,end,.2);
+    return Math.max(0,(wide>.001?wide:this.sweep(origin,end,.1))-.05);
+  }
+  /** A chair by a wall or a desk leaves no room behind the sitter, and a camera that close hides the body. On sitting down,
+   * turn as little as needed to a side with room; a view that already has it is kept. Dragging takes over as always. */
+  private chooseSeatedView(foot:Vector3){
+    this.pickSeatedView=false;if(this.mode!=='follow'||this.locked)return;
+    const origin=foot.clone();origin.y+=this.pivotHeight;
+    const wanted=Math.min(this.distance,SEATED_ARM);let best=this.yaw,room=this.freeArm(origin,this.yaw);const before=room;
+    for(let step=1;step<=12&&room<wanted;step++){
+      const yaw=wrap(this.yaw+(step%2?1:-1)*Math.ceil(step/2)*Math.PI/6),free=this.freeArm(origin,yaw);
+      if(free>room+.05){best=yaw;room=free;}
+    }
+    if(best===this.yaw)return;
+    // The body is hidden in the old view: cut to the new one. Sweeping there past the wall would keep it hidden for a second.
+    if(before<1.2){this.yaw=best;this.arm=room;this.pivot.copy(origin);}
+    else {this.seatedHeading=best;this.manualUntil=Math.min(this.manualUntil,this.now());}
   }
   /** Pose-derived eye/pivot; the physical foot never receives a second height offset. */
   poseView?:SeatView;
@@ -197,6 +221,7 @@ export class CameraRig {
   update(dt: number, f: RigFrame) {
     const cam = this.camera;
     if(this.seated&&this.poseView)f={...f,foot:f.foot.clone().add(new Vector3(this.poseView.offsetX,0,this.poseView.offsetZ))};
+    if(this.pickSeatedView&&this.poseView)this.chooseSeatedView(f.foot);
     this.easeGround(dt,f.foot);this.easePitch(dt);
     const g=this.groundDelta;
     if(this.groundActive)f={...f,foot:f.foot.clone().add(new Vector3(g.pivotX,0,g.pivotZ))};
@@ -263,6 +288,7 @@ export class CameraRig {
     const floor = f.foot.y + .5;
     if (cam.position.y < floor) { cam.position.y = floor; cam.lookAt(this.pivot); }
     else cam.lookAt(this.want.copy(this.pivot).addScaledVector(this.look, 2));
-    this.avatarOpacity = MathUtils.clamp((this.arm - .6) / .6, 0, 1);
+    // Solid until the camera is nearly at the body: in a small room the player would otherwise stay half dissolved.
+    this.avatarOpacity = MathUtils.clamp((this.arm - .55) / .35, 0, 1);
   }
 }

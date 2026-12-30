@@ -1,0 +1,15 @@
+.fest-count{position:absolute;left:50%;top:18%;transform:translateX(-50%);z-index:44;pointer-events:none;display:grid;justify-items:center;gap:4px;color:#fff6dc;text-align:center;text-shadow:0 2px 14px #0a1020cc,0 0 3px #0a1020;font-family:'Noto Sans TC',system-ui,sans-serif}
+.fest-count b{font-size:clamp(72px,17vw,150px);line-height:1;font-weight:800;font-variant-numeric:tabular-nums}
+.fest-count small{font-size:clamp(17px,3.4vw,26px);font-weight:700;letter-spacing:.06em}
+.fest-count.is-zero b{color:#ffd46a}
+.walkthrough .fest-chip{pointer-events:auto;position:absolute;right:20px;top:calc(max(20px,env(safe-area-inset-top)) + 60px);z-index:26;min-height:44px;padding:0 16px;border-radius:999px;border:2px solid #2a2c4a;background:#a3261e;color:#fff6dc;font-weight:700}
+.fest-ask{pointer-events:auto;position:absolute;left:50%;top:max(84px,env(safe-area-inset-top));transform:translateX(-50%);z-index:46;width:min(400px,calc(100vw - 32px));padding:16px 18px;border:2px solid #2a2c4a;border-radius:14px;background:#fbf6ea;color:#1d2a3a;font-family:'Noto Sans TC',system-ui,sans-serif}
+.fest-ask strong{font-size:17px}.fest-ask p{margin:6px 0 12px;font-size:14px;line-height:1.6}.fest-ask div{display:flex;gap:8px;flex-wrap:wrap}
+.walkthrough .fest-ask .walk-button{min-height:44px;padding:0 16px;border:2px solid #2a2c4a;border-radius:12px;background:#fff;color:#1d2a3a;font-weight:700}.walkthrough .fest-ask .walk-button.primary{background:#e9b949}
+.fest-row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px}.fest-row .walk-button{padding:0 14px}
+.walkthrough .walk-menu .fest-row .walk-button[aria-pressed=true]{background:#e9b949}.fest-row .walk-button:disabled{opacity:.5;cursor:default}
+.fest-row i{display:inline-block;width:14px;height:14px;margin-right:6px;border:1px solid #2a2c4a;border-radius:50%;vertical-align:-2px}
+.fest-list{margin:6px 0 10px;padding-left:20px;line-height:1.8}.fest-calm{display:flex;align-items:center;gap:8px;min-height:44px;margin-top:6px}.fest-calm input{width:20px;height:20px}
+.walkthrough.is-photo .fest-chip,.walkthrough.is-photo .fest-ask,.walkthrough:has(.q-dialog:not([hidden])) .fest-ask,.walkthrough:has(.q-dialog:not([hidden])) .fest-chip,.walkthrough:has(.walk-menu:not([hidden])) .fest-ask,.walkthrough:has(.walk-welcome:not([hidden])) .fest-chip{display:none}
+.walkthrough.is-festive-count :is(.q-toast,.q-hint,.walk-status,.encounter-card,.walk-v12-status,.fest-ask){visibility:hidden!important}
+@media(max-width:759px){.fest-count{top:22%}.walkthrough .fest-chip{right:12px;top:calc(12px + 126px)}}

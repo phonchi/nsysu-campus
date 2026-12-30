@@ -9,6 +9,8 @@ import {
 } from '../src/multiplayer/protocol.ts';
 import { relayRoomUrl, WebSocketTransport, type RoomTransport } from '../src/multiplayer/ws-transport.ts';
 import { RoomSession } from '../src/multiplayer/session.ts';
+import type { FestivalState } from '../src/festival/state.ts';
+import { shellsAt } from '../src/festival/show.ts';
 import { M3_STAGES, type ReplayStage } from './mp_m3_scenario.ts';
 
 type Counts = Record<string, number>;
@@ -22,6 +24,8 @@ let failure: Error | undefined;
 const { values } = parseArgs({ options: {
   bots: { type: 'string' }, seconds: { type: 'string' },
   m3: { type: 'boolean', default: false },
+  /** 節慶: two switches at once, activities, a countdown, someone joining mid-show, and a room left empty for a moment. */
+  festival: { type: 'boolean', default: false },
   'invite-file': { type: 'string' },
   url: { type: 'string', default: 'ws://127.0.0.1:8787' },
 } });
@@ -390,10 +394,53 @@ async function runM3(invite: Invite, size: number, seconds: number, external: bo
   }
 }
 
+async function runFestival(invite: Invite) {
+  const refusals: string[] = [], steps: object[] = [], within = 2000;
+  const peers = [1, 2, 3, 4].map(index => {
+    const session: RoomSession = new RoomSession(() => new WebSocketTransport(values.url), {
+      changed() { if (session.phase === 'offline' && session.error) failure ??= new Error(`bot-${index}: ${session.error}`); },
+      festival(change) { if (change.refused) refusals.push(`${index}:${change.refused}`); },
+    });
+    return { index, session, profile: { body: index % 2 ? 'f' : 'm', palette: index, nickname: ['海龜', '山羌', '白鷺', '水鹿'][index - 1] } satisfies Profile };
+  });
+  const [a, b, c, late] = peers, on = (list: typeof peers) => list.map(p => p.session.festival);
+  const enter = async (p: (typeof peers)[number]) => { p.session.join(invite, p.profile); await until(() => p.session.phase === 'joined' && !!p.session.festival, `bot-${p.index} joins and has the festival state`); };
+  const same = async (list: typeof peers, name: string, check: (s: FestivalState) => boolean) => {
+    const from = time();
+    await until(() => on(list).every(s => !!s && check(s)) && new Set(on(list).map(s => JSON.stringify(s))).size === 1, name);
+    steps.push({ name, ms: time() - from, rev: a.session.festival!.rev });
+  };
+  try {
+    for (const p of [a, b, c]) await enter(p);
+    a.session.sendFestival({ op: 'theme', theme: 'xmas' }); b.session.sendFestival({ op: 'theme', theme: 'newyear' });
+    await same([a, b, c], 'two switches at once give one theme', s => s.rev === 1 && s.theme !== 'off');
+    await until(() => refusals.length === 1, 'the later switch is refused, to its sender only');
+    if (a.session.festival!.theme !== 'xmas') { await sleep(5100); a.session.sendFestival({ op: 'theme', theme: 'xmas' }); await same([a, b, c], 'xmas', s => s.theme === 'xmas'); }
+    a.session.sendFestival({ op: 'light' }); [a, b, c].forEach((p, i) => p.session.sendFestival({ op: 'ornament', color: i, shape: i })); c.session.sendFestival({ op: 'gift', index: 2 });
+    await same([a, b, c], 'lit, three ornaments, one gift', s => s.litAt !== undefined && s.ornaments.length === 3 && s.gifts === 4);
+    await sleep(5100); // the pause between two themes; meanwhile the clocks are measured
+    const clocks = [a, b, c].map(p => p.session.serverNow!), spreadMs = Math.round(Math.max(...clocks) - Math.min(...clocks));
+    if (spreadMs > 250) throw new Error(`Clocks disagree by ${spreadMs} ms`);
+    b.session.sendFestival({ op: 'theme', theme: 'newyear' }); await same([a, b, c], 'newyear', s => s.theme === 'newyear');
+    c.session.sendFestival({ op: 'countdown', when: 'now' }); await same([a, b, c], 'countdown', s => s.zeroAt !== undefined);
+    const lead = a.session.festival!.zeroAt! - a.session.serverNow!; if (lead < 11_000 || lead > 13_500) throw new Error(`Zero is ${lead} ms ahead`);
+    a.session.sendFestival({ op: 'theme', theme: 'off' }); await until(() => refusals.at(-1) === '1:busy', 'no switch during the countdown');
+    [a, b, c].forEach((p, i) => p.session.sendFestival({ op: 'firework', color: i, pattern: 'heart', site: i })); await same([a, b, c], 'three shots', s => s.shots.length === 3);
+    await sleep(Math.max(0, a.session.festival!.zeroAt! - a.session.serverNow! + 1500));
+    await enter(late); await same(peers, 'joining during the show', s => s.zeroAt === a.session.festival!.zeroAt);
+    const shells = peers.map(p => shellsAt(p.session.festival!, a.session.serverNow! ).map(x => x.id).join()); if (!shells[0] || new Set(shells).size !== 1) throw new Error('The sky differs');
+    const before = JSON.stringify(a.session.festival); for (const p of peers) p.session.leave();
+    await sleep(within); await enter(a); if (JSON.stringify(a.session.festival) !== before) throw new Error('An empty room forgot its festival at once');
+    steps.push({ name: 'state kept while the room was empty' });
+    console.log(JSON.stringify({ mode: 'festival', passed: true, elapsedMs: time(), clockSpreadMs: spreadMs, refusals, steps }));
+  } finally { for (const p of peers) p.session.leave(); }
+}
+
 async function main() {
   const inviteFile = values['invite-file'];
   const size = integer(values.bots ?? (inviteFile ? '3' : '4'), values.m3 ? 2 : 1, inviteFile ? 3 : 4, '--bots');
   const invite = inviteFile ? await readInviteFile(inviteFile) : createInvite();
+  if (values.festival) return runFestival(invite);
   if (values.m3) {
     const seconds = integer(values.seconds ?? '38', 30, 50, '--seconds');
     return runM3(invite, size, seconds, !!inviteFile);

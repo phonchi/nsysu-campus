@@ -217,6 +217,7 @@ export class Npc {
   private reaction?:{kind:GestureReaction['kind'];left:number;duration:number;target:T.Vector3};
   private head?:T.Object3D;
   private headBase?:T.Quaternion;
+  get headBone(){return this.root.visible&&this.fade>.95?this.head:undefined;}
   react(kind:GestureReaction['kind'],target:T.Vector3){
     const seated=!!this.seat&&!this.path.length||this.activity==='Sit';
     if(this.talking||seated)kind='nod';
@@ -706,6 +707,10 @@ export class NpcManager {
     for(const r of reactions){all.find(n=>n.id===r.npcId)!.react(r.kind,player);this.gestureCooldown.set(r.npcId,this.gestureClock+8);}return reactions;
   }
 
+  /** v22 節慶: the people in sight, for hats and snowballs. */
+  *heads(player:T.Vector3,reach:number){for(const n of [...this.npcs.values(),...this.ambient]){const bone=n.absent||n.monkey?undefined:n.headBone;if(bone&&n.position.distanceToSquared(player)<reach*reach)yield {id:n.id,name:this.displayName(n.id)??'路過的同學',bone};}}
+  /** Everybody within reach claps or waves towards `target`; those who are talking or seated nod. */
+  celebrate(player:T.Vector3,reach:number,target:T.Vector3){let i=0;for(const n of [...this.npcs.values(),...this.ambient])if(!n.absent&&!n.monkey&&n.root.visible&&!this.borrowed.has(n.id)&&!this.gameReserved.has(n.id)&&n.position.distanceTo(player)<reach)n.react(i++%2?'wave':'clap',target);}
   /** All present NPCs in reach, including people sharing the same interaction area. */
   nearby(player: T.Vector3, reach = 3): string[] {
     return [...this.npcs].filter(([,n]) => !n.absent && n.position.distanceTo(player) <= reach)

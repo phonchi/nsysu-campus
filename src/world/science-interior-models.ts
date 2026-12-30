@@ -75,7 +75,7 @@ export function furnishScienceItem(item: InteriorItem, parent: T.Group, office =
       cylinder(.035,.38,0,.22,0,C.dark);
       for(let k=0;k<5;k++){const a=k*Math.PI*2/5,spoke=box(.028,.035,.22,Math.sin(a)*.11,.05,Math.cos(a)*.11,C.dark);spoke.rotation.y=a;}
       soft(w-.02,.09,d*.8,0,.46,0,C.teal);soft(w-.05,.38,.075,0,.69,d/2-.055,C.fabric);
-      for(const sign of [-1,1]){box(.025,.19,.035,sign*(w/2-.035),.55,.10,C.dark);soft(.055,.04,.28,sign*(w/2-.035),.65,.02,C.dark,.012);}
+      for(const sign of [-1,1]){box(.025,.19,.035,sign*(w/2-.016),.55,.13,C.dark);soft(.032,.04,.24,sign*(w/2-.016),.65,.08,C.dark,.012);}
     }else{legs(.43);box(w,.08,d*.8,0,.46,0,C.fabric);box(w,.4,.065,0,.69,d/2-.04,C.fabric);}
   } else if (kind === 'lecture-seat') {
     box(.08,.42,.24,0,.21,.12,C.dark);box(.47,.09,.41,0,.46,.12,C.teal);box(.48,.46,.075,0,.71,.36,C.teal);
@@ -83,31 +83,32 @@ export function furnishScienceItem(item: InteriorItem, parent: T.Group, office =
   } else if(kind==='plush-cat') {
     g.add(createCatTeacherPlush());
   } else if(kind==='sofa-back'||kind==='sofa-wing') {
-    soft(w-.08,.16,d-.08,0,.17,0,C.wood);soft(w,.25,d,0,.34,0,C.fabric);
-    soft(w-.035,.49,.16,0,.62,d/2-.08,C.fabric);
-    if(kind==='sofa-back')for(const sign of [-1,1])soft(.16,.49,d-.16,sign*(w/2-.08),.62,-.08,C.fabric);
+    // Cushion top .475 m, the height of a bench: a higher seat leaves the short-legged characters half standing.
+    soft(w-.08,.14,d-.08,0,.13,0,C.wood);soft(w,.21,d,0,.28,0,C.fabric);
+    soft(w-.035,.53,.16,0,.60,d/2-.08,C.fabric);
+    if(kind==='sofa-back')for(const sign of [-1,1])soft(.16,.45,d-.16,sign*(w/2-.08),.56,-.08,C.fabric);
     const padding=kind==='sofa-back'?.20:.07,count=kind==='sofa-back'?3:1,seatW=(w-2*padding)/count-.025;
     for(let k=0;k<count;k++){
       const x=-w/2+padding+(k+.5)*(w-2*padding)/count;
-      soft(seatW,.13,d-.22,x,.49,-.055,C.teal);
+      soft(seatW,.13,d-.22,x,.41,-.055,C.teal);
       if(kind==='sofa-back'){
-        const pillow=soft(.31,.30,.12,x,.68,d/2-.22,k%2?C.edge:C.cream,.055);pillow.rotation.z=(k-1)*.08;
+        const pillow=soft(.31,.30,.12,x,.60,d/2-.22,k%2?C.edge:C.cream,.055);pillow.rotation.z=(k-1)*.08;
       }
     }
   } else if (kind === 'sofa') {
     if(luxury){
-      soft(w-.12,.16,d-.1,0,.17,0,C.wood);soft(w,.25,d,0,.34,0,C.fabric);soft(w-.06,.49,.17,0,.62,d/2-.09,C.fabric);
+      soft(w-.12,.14,d-.1,0,.13,0,C.wood);soft(w,.21,d,0,.28,0,C.fabric);soft(w-.06,.53,.17,0,.60,d/2-.09,C.fabric);
       for(const sign of [-1,1]){
-        soft(.16,.40,d-.03,sign*(w/2-.085),.51,0,C.fabric);
-        soft(w/2-.20,.13,d-.24,sign*w/4,.49,-.055,C.teal);
-        const pillow=soft(.31,.30,.12,sign*w*.28,.68,d/2-.23,sign<0?C.cream:C.edge,.055);pillow.rotation.z=sign*.12;
-        box(.3,.012,.008,sign*w*.28,.70,d/2-.295,C.brass);
+        soft(.16,.40,d-.03,sign*(w/2-.085),.45,0,C.fabric);
+        soft(w/2-.20,.13,d-.24,sign*w/4,.41,-.055,C.teal);
+        const pillow=soft(.31,.30,.12,sign*w*.28,.60,d/2-.23,sign<0?C.cream:C.edge,.055);pillow.rotation.z=sign*.12;
+        box(.3,.012,.008,sign*w*.28,.62,d/2-.295,C.brass);
       }
-      soft(.27,.015,.43,-w*.30,.566,-.08,C.cream,.006);
+      soft(.27,.015,.43,-w*.30,.486,-.08,C.cream,.006);
     }else{
-      box(w-.14,.17,d-.12,0,.18,0,C.dark);box(w,.25,d,0,.35,0,C.fabric);box(w,.47,.15,0,.64,d/2-.075,C.fabric);
-      for (const x of [-1,1]) box(.15,.42,d,x*(w/2-.075),.53,0,C.fabric);
-      for (const x of [-1,1]) { box(w/2-.19,.12,d-.22,x*w/4,.53,-.04,C.teal);box(.3,.29,.12,x*w*.28,.73,d/2-.2,C.edge); }
+      box(w-.14,.15,d-.12,0,.135,0,C.dark);box(w,.21,d,0,.29,0,C.fabric);box(w,.51,.15,0,.62,d/2-.075,C.fabric);
+      for (const x of [-1,1]) box(.15,.40,d,x*(w/2-.075),.45,0,C.fabric);
+      for (const x of [-1,1]) { box(w/2-.19,.12,d-.22,x*w/4,.415,-.04,C.teal);box(.3,.29,.12,x*w*.28,.62,d/2-.2,C.edge); }
     }
   } else if (kind === 'bookcase' || kind === 'cabinet') {
     box(w,h,.045,0,h/2,-d/2+.023,C.wood);

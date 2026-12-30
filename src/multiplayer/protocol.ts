@@ -1,11 +1,13 @@
 import { cleanNickname } from '../story/nickname.ts';
 import { WORLD_BOUNDS } from '../world/bounds.ts';
+import { parseFestival, parseOp, REFUSALS, type FestivalOp, type FestivalState, type Refusal } from '../festival/state.ts';
 
 // v3 (v14): the sample envelope reaches the open sea (x ≥ -880) and adds the sail mode.
 // v4: the envelope reaches 濱海一路 in front of the ferry (z ≤ 764); a v3 tab would close on such a sample.
 // v5: 哨船頭 extends the envelope to z = 1004. A v4 tab would disconnect on samples south of z = 764.
+// v6: 節慶 state of the room, and the relay's clock in heartbeats and rosters. A v5 tab would close on a festival message.
 // The relay rejects other versions, so an older tab gets the friendly version notice.
-export const VERSION = 5;
+export const VERSION = 6;
 export const MAX_BYTES = 8192;
 export const MAX_SAMPLES = 8;
 export const AWAY_MS = 12_000;
@@ -50,10 +52,14 @@ export type Message =
   | (Update & { from?: string })
   | ({ kind: 'hello'; v: number; profile: Profile; resumeToken: string; resumeProof?: string } & Invite)
   | { kind: 'welcome'; id: string; sendIntervalMs: number; idleIntervalMs: number; resumeProof?: string }
-  | { kind: 'roster'; members: Member[] }
+  | { kind: 'roster'; members: Member[]; festival?: FestivalState; now?: number }
+  /** Up: one request. Down: the room's state after it, the relay's clock, who asked, and why a request was refused. */
+  | { kind: 'festival'; baseRev: number; op: FestivalOp }
+  | { kind: 'festival'; state: FestivalState; now: number; from?: string; op?: FestivalOp; refused?: Refusal }
   | { kind: 'sync' }
   | { kind: 'leave'; from?: string }
-  | { kind: 'heartbeat'; from?: string; away?: boolean }
+  /** `t` is the sender's own clock, returned to the sender only together with the relay's `now`. */
+  | { kind: 'heartbeat'; from?: string; away?: boolean; t?: number; now?: number }
   | { kind: 'error'; code: string };
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -210,7 +216,9 @@ function validate(v: unknown): Message | null {
         if (!peer || members.some(other => other.id === peer.id)) return null;
         members.push(peer);
       }
-      return { kind: 'roster', members };
+      const festival = v.festival === undefined ? undefined : parseFestival(v.festival);
+      if (festival === null) return null;
+      return { kind: 'roster', members, ...(festival && { festival }), ...(counter(v.now) && { now: v.now }) };
     }
     case 'profile': {
       const look = profile(v.profile);
@@ -244,7 +252,17 @@ function validate(v: unknown): Message | null {
     case 'leave':
       return { kind: v.kind, ...origin };
     case 'heartbeat':
-      return { kind: v.kind, ...origin, ...(v.away === true && {away:true}) };
+      return { kind: v.kind, ...origin, ...(v.away === true && {away:true}),
+        ...(finite(v.t) && v.t >= 0 && { t: v.t }), ...(counter(v.now) && { now: v.now }) };
+    case 'festival': {
+      const op = v.op === undefined ? undefined : parseOp(v.op);
+      if (op === null) return null;
+      if (v.state === undefined) return op && counter(v.baseRev) ? { kind: 'festival', baseRev: v.baseRev, op } : null;
+      const state = parseFestival(v.state);
+      if (!state || !counter(v.now)) return null;
+      return { kind: 'festival', state, now: v.now, ...origin, ...(op && { op }),
+        ...(REFUSALS.includes(v.refused as Refusal) && { refused: v.refused as Refusal }) };
+    }
     case 'sync':
       return { kind: 'sync' };
     case 'error':

@@ -4,6 +4,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { toonify } from '../render/toon';
 import { addOutlines } from '../render/outline';
+import { mergeParts } from '../render/merge-parts';
 import { NIGHT_MATERIALS } from '../walk-materials';
 import type { Terrain } from './terrain';
 import { fullTunnelProfile,fullTunnelGeometry,tunnelGroundCuts,tunnelVegetationVolumes } from './tunnel-surface';
@@ -182,6 +183,8 @@ function keepConsulateSilhouette(material: T.MeshToonMaterial) {
   };
 }
 
+/** Modules of a path kit that are drawn together. */
+const KIT_RUN = 16;
 export async function loadLandmarks(asset: (p: string) => string, placements: Record<string, Placement>, terrain?: Terrain): Promise<LoadedLandmarks> {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const display = new T.Group();
@@ -213,7 +216,9 @@ export async function loadLandmarks(asset: (p: string) => string, placements: Re
     if (p.path && p.parts?.length) {
       // Kit: one wrapper per module; the GLB node keeps its own transform (meshopt stores a scale there).
       const part = root.getObjectByName(p.parts[0]) ?? root.children[0];
-      for (const m of transforms) { const module = new T.Group(); module.add(part.clone()); m.decompose(module.position, module.quaternion, module.scale); display.add(module); }
+      const modules = transforms.map(m => { const module = new T.Group(); module.add(part.clone()); m.decompose(module.position, module.quaternion, module.scale); return module; });
+      // A run of modules is one mesh per material (the 6 m sea wall took 78 draws seen from the hill); runs stay short enough to be culled.
+      for (let i = 0; i < modules.length; i += KIT_RUN) for (const run of mergeParts(modules.slice(i, i + KIT_RUN))) { run.name = `${id} run`; display.add(run); }
     } else {
       for(let i=0;i<transforms.length;i++){const portal=i===0?root:root.clone(true);transforms[i].decompose(portal.position,portal.quaternion,portal.scale);portal.userData.landmarkId=id;if(id==='tunnel')portal.userData.portal=i?'east':'west';display.add(portal);}
       // The rendered asset can extend beyond its simplified collision (porches, plinths).

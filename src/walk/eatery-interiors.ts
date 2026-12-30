@@ -21,7 +21,7 @@ export function eateryAmenityPoints(spec: EaterySpec): AmenityPoint[] {
     const foot = eateryPoint(spec, [x, z]);
     out.push({
       id: `seat-${i}`, kind: 'sit', label: spec.dineIn ? '坐下・餐桌' : '坐下・等候椅', position: [foot.x, y, foot.z], entry: EATERY_SEAT_ENTRY,
-      seat: { foot: [foot.x, foot.z], y, yaw, pose: 'chair', surfaceHeight: .5, approachRadius: 1.3 },
+      seat: { foot: [foot.x, foot.z], y, yaw, pose: 'chair', surfaceHeight: .49, approachRadius: 1.3, forward: spec.dineIn ? -.03 : .1 } /* a table base stands 2 cm from the toes: there the chair is drawn further back */,
     });
   });
   return out;

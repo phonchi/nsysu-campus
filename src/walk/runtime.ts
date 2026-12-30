@@ -13,6 +13,8 @@ import {Amenities,LifeLog} from './amenities';
 import {propPoints,entranceBenchPoints,storySeatPoints,interiorPoints,roomChairPoints,diningPoints,libraryDeskPoints,LIFE_ENTRIES,type RoomChair} from './amenity-points';
 import {createAmenityScreen,lifePanelHtml} from './amenity-ui';
 import {NightMarket,nightLifeEntries,nightSites} from '../world/night-market';
+import {Festival} from '../festival/festival';
+import type {Head} from '../festival/costume';
 import {BackhillTrail} from '../world/backhill-trail';
 import {MacaqueTroops,MACAQUE,MACAQUE_ENTRY,backhillTrailLines,planMacaqueTroops} from '../world/macaque-troops';
 import {READING_GROUP,readingEntries,readingPoints} from './backhill-life';
@@ -66,6 +68,7 @@ import { toonify, toonMaterial } from '../render/toon';
 import { PostPipeline, POST_LOOKS, lerpLook } from '../render/post';
 import { AdaptiveQuality, TIERS, initialTier, type Tier } from '../render/quality';
 import { addOutlines, OUTLINE_UNIFORMS } from '../render/outline';
+import { mergeParts } from '../render/merge-parts';
 import { mergeStatic } from '../render/batch';
 import { CampusSound } from '../audio/sound';
 import { CampusMinimap, waterMapExtent, fitCampusFrame, markerVisible, pickMarker, type MapMarker, type MapMarkerKind, type MapLabel } from './minimap';
@@ -266,7 +269,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   let spotField: QuestSpotField | undefined;
   let rhythm:RhythmPerformance|undefined,rhythmOwner:string|undefined,movementRequested=false,playerMoved=false;
   let campusEvents: CampusEventEngine | undefined, eventStorage: EventCompletionStorage | undefined, eventCommitted: ReturnType<CampusEventEngine['snapshot']> | undefined, miniGameActive=false;
-  let amenities: Amenities | undefined, stopLifeSync: (() => void) | undefined, nightMarket: NightMarket | undefined, backhill: BackhillTrail | undefined, macaques: MacaqueTroops | undefined;
+  let amenities: Amenities | undefined, stopLifeSync: (() => void) | undefined, nightMarket: NightMarket | undefined, festival: Festival | undefined, backhill: BackhillTrail | undefined, macaques: MacaqueTroops | undefined;
   // v17 W4 餐廳室內: schematic rooms under the hill; `eateries.active` is derived from the player's position.
   let eateries: EateryInteriors | undefined, eaterySpecs: EaterySpec[] = [];
   let quests: (QuestEngine & QuestPresentationEngine) | undefined, notebook: JournalView | undefined, npcDefinitions: NpcData | undefined, storageNotice = '';
@@ -281,6 +284,8 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   const exitToMap = () => { host.remove(); document.body.style.overflow = ''; window.dispatchEvent(new Event('walkthrough-exit')); };
 
   let renderer: T.WebGLRenderer;
+  /** QA only: a fixed eye for screenshots, applied after every camera rule. */
+  let qaEye: { at: [number, number, number]; to: [number, number, number] } | undefined;
   let tier: Tier = initialTier();
   try { renderer = new T.WebGLRenderer({ stencil:true, antialias: !TIERS[tier].post, powerPreference: 'high-performance' }); }
   catch { exitToMap(); return; }
@@ -560,10 +565,22 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   function cycleSky() {
     const order: SkyPreset[] = ['day', 'sunset', 'night'];
     const next = order[(order.indexOf(sky.preset) + 1) % order.length];
-    sky.set(next); get('[data-action=sky]').textContent = `${PRESET_LABEL[next]} N`; say(`時段：${PRESET_LABEL[next]}`, 2000);
+    if (festival?.active && next === festival.state.sky && !festival.skyLocked) { setSky(next); return; } // back to the room's own
+    // In a festival the time of day belongs to everybody in the room; a countdown and its fireworks keep the night.
+    if (festival?.active) { if (festival.skyLocked) say('倒數與煙火期間固定在夜晚。', 2500); else festival.request({ op: 'sky', sky: next }); return; }
+    setSky(next); say(`時段：${PRESET_LABEL[next]}`, 2000);
   }
+  /** The one place that changes the time of day. */
+  function setSky(p: SkyPreset) {
+    // A quest or the story asked during the fireworks: it gets its light when they are over.
+    if (festival?.skyLocked) { laterSky = p; if (p !== 'night') say('倒數與煙火期間固定在夜晚，結束後會換成需要的時段。', 3000); return; }
+    applySky(p);
+  }
+  let laterSky: SkyPreset | undefined;
+  function applySky(p: SkyPreset) { sky.set(p); get('[data-action=sky]').textContent = `${PRESET_LABEL[p]} N`; }
 
   // ---- routes ----------------------------------------------------------------------------
+  let festiveMood: 'xmas' | 'newyear' | undefined;
   const routeLine = new T.Group(); scene.add(routeLine);
   let navigation: { findPath: (a: T.Vector3, b: T.Vector3) => T.Vector3[]; dispose: () => void } | undefined;
   let navigationError = '導航網格載入中';
@@ -749,6 +766,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     }
     const nearbyLandmark=campusUi?.nearbyLandmark(p);
     if(nearbyLandmark) add(`landmark:${nearbyLandmark.id}`,`${nearbyLandmark.name}資訊`,40,nearbyLandmark.position,()=>{campusUi?.openCard(nearbyLandmark.id);faceCardSubject(nearbyLandmark.id,true);});
+    if(!bike.riding)for(const a of festival?.actions(p)??[])add(a.id,a.label,a.priority,a.point,a.run);
     for(const a of amenities?.candidates(p)??[])add(a.id,a.label,a.priority,a.point,a.run,a.targetId,a.actionId);
     if(!bike.riding&&!campusEvents?.activity&&!eventQueue.busy&&!rhythm&&!chase.active)for(const a of eateries?.doorActions(p)??[])add(a.id,a.label,a.priority,a.point,a.run);
     if(campusUi?.nearStory) { const story=campusUi.nearStory; add('history','校園故事',45,p,()=>{if(campusUi.nearStory?.id===story.id)campusUi.interact(p);},`history:${story.id}`,'read'); }
@@ -868,6 +886,8 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
           locate: module.floorLookup(world.floors, inverseFrames, structure.stairCores),
           cloneVehicle: kind => kind === 'bike' ? partyBikeSource?.clone(true) : v12?.clonePartyCraft(kind),
           clonePaddle: kind => v12?.clonePartyPaddle(kind),
+          seatAt: p => npcs?.seats.at(p),
+          festival: change => festival?.roomChanged(change),
           destinationLabel: (carrier, id) => {
             if (carrier === 'bus') return v12Data.bus?.stops.find(stop => stop.id === id)?.name;
             const floor = floorById.get(id);
@@ -887,7 +907,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
           finished: message => {
             if (ticket !== generation) return;
             party?.dispose();
-            party = undefined;
+            party = undefined; festival?.leave();
             resetEntry();
             const text = message ?? '已離開同行房間，繼續單人導覽。';
             feedback.textContent = text; feedback.hidden = false;
@@ -896,12 +916,12 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
         }, launch, profile);
         if (!alive || ticket !== generation) { room.dispose(); return; }
         form.hidden = true;
-        party = room;
+        party = room; festival?.join(room.festivalRoom);
         readPartyResources = room.resources;
         room.join();
       } catch {
         if (!alive || ticket !== generation) return;
-        party?.dispose(); party = undefined; resetEntry();
+        party?.dispose(); party = undefined; festival?.leave(); resetEntry();
         const text = '無法開啟同行房間，仍可繼續單人導覽。';
         feedback.textContent = text; feedback.hidden = false;
         if (!menuOpen()) say(text, 6500);
@@ -915,7 +935,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     sweep: (a, b, r) => physics.sweep(a, b, r),
     // Inside a shop the floor is the room's: the hill above it would lift the camera into the ceiling.
     ground: (x, z) => eateries?.floor ?? (terrainRef ? terrainRef.heightAt(x, z) : -.055),
-    setSky: p => { sky.set(p); get('[data-action=sky]').textContent = `${PRESET_LABEL[p]} N`; },
+    setSky: p => { if (festival?.skyLocked) say('倒數與煙火期間固定在夜晚。', 2500); else setSky(p); }, caption: () => festival?.caption(),
     sky: () => sky.preset, cue: id => sound.cue(id),
     saved: () => campus.count('photo.saved'),
     recordShot: () => {
@@ -965,7 +985,10 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     const parked:T.Object3D[]=[];
     for (let k = 0; k < 3; k++) { const c = g.scene.clone(); c.position.set(k * .7 - .7, 0, 0); c.rotation.y = Math.PI / 2; bike.standGroup.add(c); parked.push(c); }
     const sign = makeDoorSign('租借腳踏車 E'); sign.position.set(0, 1.6, -.6); sign.rotation.y = Math.PI; bike.standGroup.add(sign); parked.push(sign);
-    const obstacles:Obstacle[]=parked.map((part,i)=>{const bounds=new T.Box3().setFromObject(part),center=bounds.getCenter(new T.Vector3()),half=bounds.getSize(new T.Vector3()).multiplyScalar(.5);return {id:`rental:${i}`,shape:'box',center:center.toArray(),half:[Math.max(.06,half.x),Math.max(.06,half.y),Math.max(.06,half.z)]};});
+    const parkedBounds=parked.map(part=>new T.Box3().setFromObject(part));
+    // Three bikes of 15 parts each are one draw; the parts above only gave their bounds.
+    bike.standGroup.remove(...parked.slice(0,3));for(const m of mergeParts(parked.slice(0,3),true)){m.name='Parked bikes';bike.standGroup.add(m);}
+    const obstacles:Obstacle[]=parkedBounds.map((bounds,i)=>{const center=bounds.getCenter(new T.Vector3()),half=bounds.getSize(new T.Vector3()).multiplyScalar(.5);return {id:`rental:${i}`,shape:'box',center:center.toArray(),half:[Math.max(.06,half.x),Math.max(.06,half.y),Math.max(.06,half.z)]};});
     physics.addObstacles(obstacles);obstacleField.add(obstacles);featureStatus.bike='ready';
     growable?.setVolumes('bike-stand', vegetationBoxes(obstacles));
     const ride = g.scene.clone(); ride.rotation.y = 0; ride.position.y = 0;
@@ -1400,7 +1423,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   function close() {
     cancelPendingParty();
     party?.dispose(); party = undefined;
-    clearPassenger();stopLifeSync?.();nightMarket?.dispose();macaques?.dispose();v12?.dispose();eateries?.dispose();disposeEateryShared();gestures.dispose();alive = false; stopLoadingTips(); campusUi?.dispose(); clearTimeout(statusTimer); cancelAnimationFrame(frameId);
+    clearPassenger();stopLifeSync?.();nightMarket?.dispose();festival?.dispose();macaques?.dispose();v12?.dispose();eateries?.dispose();disposeEateryShared();gestures.dispose();alive = false; stopLoadingTips(); campusUi?.dispose(); clearTimeout(statusTimer); cancelAnimationFrame(frameId);
     characterQa.dispose(); input.dispose(); window.removeEventListener('keydown',captureRhythmKey,{capture:true});document.removeEventListener('visibilitychange', soundVisibility); window.removeEventListener('campus-storage-error',storageFailed); window.removeEventListener('resize', resize); orbit.dispose(); navigation?.dispose();
     eventQueue.clear(); npcs?.releaseAllBorrowed(); eventInvite.remove();
     encounterScene.dispose();
@@ -1478,7 +1501,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   amenities=new Amenities({
     say,seats:()=>npcs?.seats,ground:(x,z)=>terrainRef?terrainRef.heightAt(x,z):-.055,
     pose:(pose,target)=>eventPose.request(pose,target),poseTarget:()=>eventPose.target,
-    busy:()=>!!campusEvents?.activity||eventQueue.busy||bike.riding||!!rhythm||chase.active,riding:()=>bike.riding,
+    busy:()=>!!campusEvents?.activity||eventQueue.busy||bike.riding||!!rhythm||chase.active,riding:()=>bike.riding,taken:p=>party?.seated(p)??false,
     gesture:id=>{if(!avatar.seated){avatar.gesture(id);party?.gesture(id);}},cue:id=>sound.cue(id),screen:(()=>{const show=createAmenityScreen(host);return view=>{show(view);if(view?.links?.length&&document.pointerLockElement)document.exitPointerLock();};})(), // a sign's sources are links: free the mouse to click them
   },new LifeLog(lifeStorage));
   amenities.declare(Object.values(LIFE_ENTRIES)); // listed (greyed) before their points are loaded
@@ -1499,6 +1522,40 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       addObstacles:specs=>{physics.addObstacles(specs);obstacleField.add(specs);},removeObstacles:ids=>{physics.removeObstacles(ids);obstacleField.remove(ids);},
       register:(group,points)=>amenities?.register(group,points),unregister:group=>amenities?.unregister(group),prepare:toonify});
     amenities.declare(nightLifeEntries(sites));
+  }
+  // v22 節慶: snow, fireworks and scenery exist only while a theme is on.
+  festival=new Festival({host,pane:get('[data-pane=festival]'),scene,tier:()=>tier,ground:(x,z)=>terrainRef?terrainRef.heightAt(x,z):-.055,prepare:toonify,
+    addObstacles:specs=>{physics.addObstacles(specs);obstacleField.add(specs);},removeObstacles:ids=>{physics.removeObstacles(ids);obstacleField.remove(ids);},
+    say,toast:text=>{if(director)director.ui.toast('item',text);else say(text,3000);},cue:id=>sound.cue(id),mood:theme=>{festiveMood=theme==='off'?undefined:theme;},
+    sky:()=>sky.preset,setSky:applySky,onWater:()=>!!v12?.ownsMotion&&!v12.onBus,goTo:(x,z,label)=>{walkToPoint(new T.Vector3(x,terrainRef?terrainRef.heightAt(x,z):0,z),label);},
+    palette:()=>look().palette,fact:id=>{const card=campusInfo?.buildings[{admin:'AD',library:'IL',seawall:'GALLERY'}[id]];return card?.summary&&`${card.name}：${card.summary}`;},
+    heads:()=>{
+      const out:Head[]=[],me=avatar.headBone;
+      if(me)out.push({id:'me',name:'你',me:true,bone:me,shown:!rig.firstPerson&&rig.avatarOpacity>.95&&avatar.root.visible});
+      for(const h of party?.heads()??[])out.push({...h,shown:true});
+      for(const h of npcs?.heads(physics.position,40)??[])out.push({...h,shown:true});
+      return out;
+    },
+    throwFrom:()=>{
+      if(!walking||overview||photo.active||menuOpen()||bike.riding||passenger.carried||avatar.seated||v12?.ownsMotion||director?.blocking)return;
+      const yaw=rig.yaw,p=physics.position;avatar.face(yaw);avatar.gesture('wave');party?.gesture('wave');
+      return {x:+(p.x-Math.sin(yaw)*.45+Math.cos(yaw)*.2).toFixed(2),y:+(p.y+1.35).toFixed(2),z:+(p.z-Math.cos(yaw)*.45-Math.sin(yaw)*.2).toFixed(2),yaw:+yaw.toFixed(3)};
+    },
+    cheer:()=>{const far=festival?.state.theme==='newyear',p=physics.position;npcs?.celebrate(p,45,far?new T.Vector3(p.x-200,p.y,p.z+40):new T.Vector3(-49,p.y,107));},
+    free:()=>walking&&!overview&&!!terrainRef&&!menuOpen()&&!notebook?.open&&!director?.blocking&&!photo.active&&!guide.open});
+  host.addEventListener('festival-menu',()=>setMenu(true,'festival'));host.addEventListener('festival-close',()=>setMenu(false));
+  const underRoof={at:0,value:false},roofFrom=new T.Vector3(),roofTo=new T.Vector3();
+  function updateFestival(dt:number,time:number){
+    if(!festival||!terrainRef)return;
+    if(festival.active&&time-underRoof.at>250){
+      underRoof.at=time;roofFrom.copy(physics.position).y+=1.8;roofTo.copy(roofFrom).y+=24;
+      underRoof.value=physics.sweep(roofFrom,roofTo,.15)<23.5||physics.sweep(roofFrom.copy(camera.position),roofTo.copy(camera.position).setY(camera.position.y+24),.1)<23.5;
+    }
+    const placed=festival.update(dt,{camera,foot:physics.position,bufferHeight:renderer.domElement.height,sheltered:underRoof.value,overview,elsewhere:!!eateries?.active||!!v12?.fitness.portal});
+    if(laterSky&&!festival.skyLocked){const p=laterSky;laterSky=undefined;applySky(p);}
+    if(!placed)return;
+    const foot=physics.position,out=festival.blockedAt(foot.x,foot.z);
+    if(out&&!bike.riding&&!passenger.carried&&Math.abs(foot.y-terrainRef.heightAt(out[0],out[1]))<2.5&&physics.safeTeleport(new T.Vector3(out[0],foot.y,out[1]),2)){rig.snap(physics.position);rig.protect();party?.markDiscontinuity();}
   }
   /** Every way the time of day changes (N, the menu, a quest, the photo task) ends here: the frame compares the preset. */
   function syncNightMarket(){
@@ -1766,7 +1823,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       const target = v.step?.target ?? v.definition.accept.near;
       const npc = npcDefinitions?.npcs.find(n => `npc:${n.id}` === target);
       const preset = v.step?.when ?? (!v.state ? questAvailability(quests,v.definition,questWorld()).times[0] : undefined) ?? (['day','sunset','night'] as const).find(p => npc?.schedule[p]);
-      if (preset && ['day','sunset','night'].includes(preset)) { sky.set(preset as Preset); get('[data-action=sky]').textContent = `${PRESET_LABEL[preset as Preset]} N`; scheduleNpcs(true); }
+      if (preset && ['day','sunset','night'].includes(preset)) { setSky(preset as Preset); scheduleNpcs(true); }
     }
     if (action === 'go' && v.state?.status !== 'completed') {
       notebook?.close();
@@ -2039,7 +2096,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       director = new StoryDirector({
         host, scene, camera, player: () => physics.position, destinations: world.destinations,
         navPath: (_a, b) => planRoute(b), routeSurface, routes, npcs, zones,
-        timeOfDay: () => sky.preset, setSky: p => { if (p === 'day' || p === 'sunset' || p === 'night') { sky.set(p); get('[data-action=sky]').textContent = `${PRESET_LABEL[p]} N`; } },
+        timeOfDay: () => sky.preset, setSky: p => { if (p === 'day' || p === 'sunset' || p === 'night') setSky(p); },
         cue: id => sound.cue(id), say, teleport: teleportTo, autoWalking: () => autoPath.length > 0, questsLoading: () => featureStatus.quests === 'loading',
       }, story);
       director.ui.onObjectiveClick(toggleFollow, pickLine);
@@ -2129,7 +2186,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     return new Promise<boolean>(resolve => {
       let done = false;
       const finish = (win: boolean) => { if (done) return; done = true; photo.onShot = undefined; photo.onExit = undefined; resolve(win); };
-      if (sky.preset !== 'sunset') { sky.set('sunset'); get('[data-action=sky]').textContent = `${PRESET_LABEL.sunset} N`; }
+      if (sky.preset !== 'sunset') setSky('sunset');
       const sea = npcs?.anchorPoint('seawall');
       photo.onShot = cam => {
         const at = !!sea && Math.hypot(physics.position.x - sea.x, physics.position.z - sea.z) < 34;
@@ -2425,13 +2482,15 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     }
     sky.update(dt, overview ? orbit.target : physics.position, overview, v12?.onOpenWater);
     v12?.updateWaterLabels(camera, !overview && !motionPaused && !v12.locked, time);
-    if (sound.enabled) { sound.setMood(sky.preset); sound.duck(!!director?.ui.dialogueOpen); }
+    if (sound.enabled) { sound.setMood(festiveMood ?? sky.preset); sound.duck(!!director?.ui.dialogueOpen); }
     fill.position.set(physics.position.x, physics.position.y + 2.6, physics.position.z);
     fill.intensity += ((sky.preset === 'night' ? 4 : sky.preset === 'sunset' ? 1.2 : 0) - fill.intensity) * Math.min(1, dt * 2);
     animateCampus(world, time);
+    updateFestival(dt, time);
     party?.render(time, dt, camera, !overview && !menuOpen() && !notebook?.open && !photo.active);
     campusUi?.update(camera, overview, physics.position, time);
     const look = lerpLook(POST_LOOKS[sky.fromPreset], POST_LOOKS[sky.preset], sky.progress);
+    if (qaEye) { camera.position.set(...qaEye.at); camera.lookAt(...qaEye.to); camera.updateMatrixWorld(); }
     if (post) { post.look = look; post.render(scene, camera); }
     else { renderer.toneMappingExposure = look.exposure; renderer.setRenderTarget(null); renderer.render(scene, camera); }
     photo.afterRender();
@@ -2511,6 +2570,23 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     },
     get qaWaterHud() { return QA ? { craft: v12?.craft.route?.craft, motion: v12?.mode, status: document.querySelector<HTMLElement>('.walk-v12-status')?.textContent ?? null } : undefined; },
     qaPlace: (x: number, z: number, y?: number, face?: [number, number]) => QA ? teleportTo(new T.Vector3(x, y ?? 0, z), face && new T.Vector3(face[0], y ?? 0, face[1]), y !== undefined) : false,
+    qaEye(at?: [number, number, number], to?: [number, number, number]) { qaEye = QA && at && to ? { at, to } : undefined; },
+    /** Every registered free seat, and the ordinary 坐下 action of one of them (the player must stand in its reach). */
+    get qaFreeSeats() { return QA ? (amenities?.groupIds() ?? []).flatMap(g => amenities!.points(g).flatMap(p => { const s = p.seat ?? (p.seatId ? npcs?.seats.get(p.seatId)?.spec : undefined); return s ? [{ gid: `${g}/${p.id}`, label: p.label, foot: s.foot, y: s.y ?? terrainRef?.heightAt(...s.foot), yaw: s.yaw, surface: s.surfaceHeight }] : []; })) : undefined; },
+    /** The seat offered where the player stands. */
+    qaSeatOffered: () => QA ? amenities?.candidates(physics.position).find(c => c.actionId === 'sit')?.id : undefined,
+    qaSit(gid: string) { const c = QA ? amenities?.candidates(physics.position).find(c => c.id === `amenity:${gid}`) : undefined; c?.run(); return !!c; },
+    qaArms(yaw: number) { const v = rig.poseView; if (!QA || !v) return; const o = physics.position.clone().add(new T.Vector3(v.offsetX, v.pivotHeight, v.offsetZ)); return { pivot: v.pivotHeight, free: [0, 45, 90, 135, 180, 225, 270, 315].map(d => +rig.freeArm(o, yaw + d * Math.PI / 180).toFixed(2)) }; },
+    get qaSeated() { return QA ? { sitting: eventPose.sitting, seat: playerSeat?.id, root: avatar.root.position.toArray(), diagnostics: avatar.seatDiagnostics, opacity: rig.avatarOpacity, arm: rig.arm } : undefined; },
+    /** Draw calls of the next frame by object (nearest named ancestor chain), to see where a view's cost is. */
+    qaDraws: () => QA ? new Promise<Record<string, [number, number]>>(done => {
+      const out: Record<string, [number, number]> = {}, own = renderer.renderBufferDirect;
+      renderer.renderBufferDirect = function (this: T.WebGLRenderer, ...a: Parameters<typeof own>) {
+        const names: string[] = []; for (let o: T.Object3D | null = a[4]; o; o = o.parent) if (o.name) names.unshift(o.name);
+        const key = names.join(' > ') || a[4].type, row = out[key] ??= [0, 0], before = renderer.info.render.triangles; own.apply(renderer, a); row[0]++; row[1] += renderer.info.render.triangles - before;
+      } as typeof own;
+      requestAnimationFrame(() => requestAnimationFrame(() => { renderer.renderBufferDirect = own; done(out); }));
+    }) : undefined,
     plan(to?: string) {
       const g = to ? walkGoal(to) : director?.goal(); const nav = g && navigation ? navigation.findPath(physics.position, g).length : -1; const out = g && routes ? routes.path(physics.position, g).length : -1;
       const clear = sightLine((a, b, r) => physics.sweep(a, b, r)), raw = g ? plan(physics.position, g, navigation, routes, clear) : [], support = (x: number, z: number, y: number) => physics.supportAt(x, z, y);
@@ -2571,6 +2647,9 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     qaHide: (prefix: string, hidden = true) => { if (!QA) return 0; let n = 0; scene.traverse(o => { if (o.name.startsWith(prefix)) { o.visible = !hidden; n++; } }); return n; },
     get photo() { return { active: photo.active, yaw: photo.yaw, pitch: photo.pitch, goal: host.querySelector('.photo-goal:not([hidden])')?.textContent ?? null, sun: sky.sunDir.toArray() }; },
     get eatery() { return {rooms:eaterySpecs.length,active:eateries?.active?.id,space:eateries?.space,shown:scene.children.filter(o=>o.name.startsWith('Eatery ')).length}; },
+    get festival() { return festival?.qa(); },
+    get qaRows() { return QA ? shownInteractions.map(c => c.label) : []; },
+    qaFestival: (op: import('../festival/state').FestivalOp) => { if (QA) festival?.request(op); },
     get nightMarket() { return nightMarket?{...nightMarket.stats(),stalls:nightMarket.sites.flatMap(s=>s.stalls.map(c=>({site:s.id,id:c.id,name:c.name,x:c.x,z:c.z,yaw:c.yaw,stand:c.stand}))),banner:nightMarket.sites.find(s=>s.banner)?.banner}:undefined; },
     get macaques() { return macaques?{...macaques.stats(),members:macaques.members(),troopSites:macaques.troops.map(t=>({id:t.id,name:t.name,watch:t.watch,centre:t.centre}))}:undefined; },
     get backhill() { return backhill?{signs:backhill.signs.map(s=>({id:s.id,title:s.title,position:s.position,face:s.face,sources:s.sources.length})),obstacles:backhill.obstacles.length}:undefined; },

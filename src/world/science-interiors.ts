@@ -149,8 +149,8 @@ export function planScienceInterior(room: WalkRoom, floor: WalkFloor, scale: num
     add('rug',centre,z1-1.10,3.7,1.85,.015,0,.012,false);
     add('plant',x0+1.35,z0+.40,.42,.42,1.25);
     add('wall-art',x1-.18,z0+.79,1.05,.06,.72,3,1.62,false);
-    // .555 is the rendered cushion TOP, not the sofa collider's overall height.
-    add('plush-cat',x0+1.88,wingZ-.07,.42,.56,.38,2,.555,false);
+    // .475 is the rendered cushion TOP, not the sofa collider's overall height.
+    add('plush-cat',x0+1.88,wingZ-.07,.42,.56,.38,2,.475,false);
   } else if (code === 'SC2004') {
     layout.use = 'computer-classroom';
     add('board', (x0 + x1) / 2, z0 + .3, 4.3, .1, 1.2, 0, 1.1, false);

@@ -364,12 +364,12 @@ describe('camera on the ground', () => {
 
 describe('multiplayer', () => {
   const sample = (anim: string): Sample => ({ t: 10, p: [1, 0, -6], yaw: 0, anim, mode: 'walk', space: 'campus' });
-  it('the two poses survive an encode/decode round trip, and the protocol version did not change', () => {
+  it('the two poses survive an encode/decode round trip (protocol v6: 節慶 added)', () => {
     for (const anim of ['sitGround', 'lie']) {
       const back = decode(encode({ kind: 'pose', epoch: 1, samples: [sample(anim)] }));
       expect(back).toMatchObject({ kind: 'pose', samples: [{ anim }] });
     }
-    expect(VERSION).toBe(5);
+    expect(VERSION).toBe(6);
   });
   it('a reader from before (its animation list lacks them) falls back to idle, exactly like any unknown word', () => {
     // The old relay and old tabs run the same normalizeSample with the shorter list.
