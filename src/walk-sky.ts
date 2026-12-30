@@ -7,6 +7,7 @@ import { SEA, SEA_LOOK } from './render/sea';
 import { LAWN_LIGHT, LAWN_FLOOR, LAWN_TINT } from './render/ground';
 import { CLOUDS, CLOUD_LOOK } from './render/clouds';
 import { setOutlineNight } from './render/outline';
+import { CHARACTER_FILL, NIGHT_FILL } from './render/character-surface';
 
 export type SkyPreset='day'|'sunset'|'night';
 interface Preset {hemiSky:string;hemiGround:string;hemi:number;sun:string;sunI:number;elev:number;azim:number;fog:string;walk:[number,number];bird:[number,number];top:string;horizon:string;exposure:number;ambient:number;glow:number;}
@@ -72,7 +73,7 @@ export class CampusSky {
     const ca=CLOUD_LOOK[this.fromPreset],cb=CLOUD_LOOK[this.preset];CLOUDS.uBottom.value.copy(c(ca.bottom,cb.bottom));CLOUDS.uTop.value.copy(c(ca.top,cb.top));CLOUDS.uAlpha.value=n(ca.alpha,cb.alpha); }
   LAWN_LIGHT.uLawnFloor.value=n(LAWN_FLOOR[this.fromPreset],LAWN_FLOOR[this.preset]);LAWN_LIGHT.uLawnTint.value.copy(c(LAWN_TINT[this.fromPreset],LAWN_TINT[this.preset]));
   FOLIAGE.uLeafTint.value.copy(c(LEAF_TINT[this.fromPreset],LEAF_TINT[this.preset]));FOLIAGE.uWind.value=n(this.fromPreset==='sunset'?1.4:1,this.preset==='sunset'?1.4:1);
-  const glow=n(a.glow,b.glow);setOutlineNight(T.MathUtils.clamp((glow-.7)/.9,0,1)*.9);for(const m of NIGHT_MATERIALS)m.emissiveIntensity=glow;for(const [m,o] of NIGHT_FADE){m.opacity=o*glow/1.6;m.visible=glow>.05;}this.uniforms.stars.value=T.MathUtils.clamp((glow-.8)/.8,0,1);
+  const glow=n(a.glow,b.glow);const dark=T.MathUtils.clamp((glow-.7)/.9,0,1);setOutlineNight(dark*.9);CHARACTER_FILL.uCharFill.value=dark*NIGHT_FILL;for(const m of NIGHT_MATERIALS)m.emissiveIntensity=glow;for(const [m,o] of NIGHT_FADE){m.opacity=o*glow/1.6;m.visible=glow>.05;}this.uniforms.stars.value=T.MathUtils.clamp((glow-.8)/.8,0,1);
   if(t>=1)this.snapshot={...b};else this.snapshot=undefined;
  }
  dispose(){this.dome.geometry.dispose();(this.dome.material as T.Material).dispose();this.scene.remove(this.dome,this.hemi,this.ambient);}

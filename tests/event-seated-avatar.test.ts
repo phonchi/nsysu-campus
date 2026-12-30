@@ -48,3 +48,16 @@ it('without a host sitting preserves both headings, and a camera drag can take o
  avatar.update(.1,frame);rig.update(.1,cameraFrame);expect(avatar.heading).toBe(.7);expect(rig.yaw).toBe(-.3);
  rig.setSeated(true,1);rig.rotate(10,0);const dragged=rig.yaw;rig.update(.2,cameraFrame);expect(rig.yaw).toBe(dragged);avatar.dispose();
 });
+it('a seat with a view of its own turns the camera there once; a drag, the lock and free mode keep the player in charge',()=>{
+ const f={foot:new Vector3(1,2,3),running:false,moving:false};let now=0;
+ const make=(mode:'follow'|'free')=>{const rig=new CameraRig(new PerspectiveCamera(),()=>100,undefined,()=>now);rig.setMode(mode);rig.yaw=0;rig.pitch=-.2;return rig;};
+ const run=(rig:CameraRig)=>{for(let i=0;i<120;i++)rig.update(1/60,f);};now=5000;
+ const a=make('follow');a.setSeated(true,1,.27);run(a);expect(a.yaw).toBeCloseTo(1,2);expect(a.pitch).toBeCloseTo(.27,2);
+ const b=make('follow');b.setSeated(true,1,.27);b.rotate(5,0);const held=b.pitch;run(b);expect(b.pitch).toBe(held);expect(b.yaw).toBeCloseTo(-.02,5);
+ const c=make('free');c.setSeated(true,1,.27);run(c);expect([c.yaw,c.pitch]).toEqual([0,-.2]);
+ const d=make('follow');d.locked=true;d.setSeated(true,1,.27);run(d);expect([d.yaw,d.pitch]).toEqual([0,-.2]);
+});
+it('with fireworks overhead an arm on the ground keeps looking up, otherwise it frames the player',()=>{
+ const look=(sky:boolean)=>{const cam=new PerspectiveCamera(),rig=new CameraRig(cam,()=>100,undefined,()=>0);rig.setMode('follow');rig.pitch=.4;rig.skyView=sky;rig.update(1,{foot:new Vector3(),running:false,moving:false});return Math.asin(cam.getWorldDirection(new Vector3()).y);};
+ expect(look(true)).toBeCloseTo(.4,3);expect(look(false)).toBeLessThan(.25);
+});

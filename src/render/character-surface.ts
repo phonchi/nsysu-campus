@@ -26,17 +26,22 @@ float characterCoverage(vec2 coord){
  vec2 p=mod(floor(coord),8.0);
  return (16.0*characterBayer2(p)+4.0*characterBayer2(floor(p/2.0))+characterBayer2(floor(p/4.0))+.5)/64.0;
 }`;
+/** v22.1: the least light on a person at night, as a share of their own colour. Set by the sky each frame, 0 by day.
+ * It lifts only the dark step of the toon ramp (chins, the far side of a face); nothing else in the scene uses it. */
+export const CHARACTER_FILL={uCharFill:{value:0}};
+export const NIGHT_FILL=.24;
 /** Installed at load time for both opaque/faded states; opacity changes do not compile a new program. */
 export function configureCharacterCoverage(material:T.Material){
  if(material.userData.characterCoverage)return;
  const before=material.onBeforeCompile,key=material.customProgramCacheKey();
  material.onBeforeCompile=function(shader,renderer){
-  before.call(this,shader,renderer);
-  shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\n'+COVERAGE)
+  before.call(this,shader,renderer);Object.assign(shader.uniforms,CHARACTER_FILL);
+  shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nuniform float uCharFill;\n'+COVERAGE)
+   .replace('#include <opaque_fragment>','outgoingLight=max(outgoingLight,diffuseColor.rgb*vec3(.84,.9,1.)*uCharFill);\n#include <opaque_fragment>')
    .replace('#include <alphatest_fragment>',`#include <alphatest_fragment>
 if(opacity<characterCoverage(gl_FragCoord.xy)) discard;
 diffuseColor.a=1.0;`);
  };
- material.customProgramCacheKey=()=>key+'|character-coverage-v1';
+ material.customProgramCacheKey=()=>key+'|character-coverage-v2';
  material.userData.characterCoverage=true;material.transparent=false;material.depthWrite=true;material.needsUpdate=true;
 }

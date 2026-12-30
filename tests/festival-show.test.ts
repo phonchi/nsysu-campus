@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { emptyFestival, SHOW_MS, type FestivalState } from '../src/festival/state';
 import { BURST_S, RISE_S, shellsAt, showPlan, SLOTS } from '../src/festival/show';
-import { buildPlace, buildTree, festivalObstacles, festiveYear, PLACES, TREE } from '../src/festival/scenery';
+import { buildPlace, buildTree, festivalObstacles, festiveYear, PLACES, SEA_BENCHES, seaSeats, TREE } from '../src/festival/scenery';
 import * as T from 'three';
+import { Festival } from '../src/festival/festival';
 import { Costume } from '../src/festival/costume';
+import { LAUNCH } from '../src/festival/show';
+import zones from '../public/data/story-zones.json';
 import { Fireworks } from '../src/festival/effects';
 
 const zero = 1_800_000_000_000, state: FestivalState = { ...emptyFestival(), rev: 3, theme: 'newyear', seed: 99, zeroAt: zero };
@@ -50,5 +53,33 @@ describe('節慶 fireworks and scenery', () => {
     const ids = festivalObstacles('xmas', () => 0).map(o => o.id); expect(new Set(ids).size).toBe(ids.length); expect(ids).toContain('festival:tree');
     // A person fits between the tree and the gift beside it.
     const [gx, gz] = PLACES[0].gift; expect(Math.hypot(gx - TREE.x, gz - TREE.z) - 1.95 - .43 * Math.SQRT2).toBeGreaterThan(.7);
+  });
+  it('nothing of 跨年 stands between a seat on the sea wall and the fireworks', () => {
+    // The lawn is level to z 479 and falls 0.9 m to z 482 (artifacts/v22/qa/shore.py).
+    const ground = (_x: number, z: number) => z < 479 ? -.35 : z > 482 ? -1.25 : -.35 - (z - 479) * .3;
+    const old = Object.entries(zones.seats).filter(([id]) => id.startsWith('seawall-')).map(([, s]) => s.foot), seats = seaSeats();
+    expect(old).toHaveLength(3); expect(seats).toHaveLength(4);
+    const things = festivalObstacles('newyear', ground).filter(o => o.id.startsWith('festival:seawall:') && !o.id.includes(':bench'));
+    expect(things.length).toBeGreaterThan(5);
+    for (const [x, z] of [...old, ...seats.map(s => s.seat.foot), [-324.6, 475.4]] as [number, number][]) {
+      const eye = ground(x, z) + 1.15, az = Math.atan2(LAUNCH[0].z - z, LAUNCH[0].x - x);
+      for (const o of things) {
+        const dx = o.center[0] - x, dz = o.center[2] - z, d = Math.hypot(dx, dz) - o.half[0], up = Math.atan2(o.center[1] + o.half[1] - eye, d) * 180 / Math.PI;
+let off = Math.abs(Math.atan2(dz, dx) - az); if (off > Math.PI) off = 2 * Math.PI - off;
+        const own = x < -324; // the new seats, and where the way to them ends
+        if (!own) expect(up, `${o.id} from ${x},${z}`).toBeLessThan(10); // the old seats look over all of it
+        else expect(off, `${o.id} from ${x},${z}`).toBeGreaterThan(Math.PI / 6); // the new ones have it beside them
+      }
+    }
+    // The four seats look at the main launch and leave room for four people.
+    for (const { seat } of seats) { const f = [-Math.sin(seat.yaw), -Math.cos(seat.yaw)], d = [LAUNCH[0].x - seat.foot[0], LAUNCH[0].z - seat.foot[1]]; expect((f[0] * d[0] + f[1] * d[1]) / Math.hypot(...d)).toBeGreaterThan(.99); }
+    for (const a of seats) for (const b of seats) if (a !== b) expect(Math.hypot(a.seat.foot[0] - b.seat.foot[0], a.seat.foot[1] - b.seat.foot[1])).toBeGreaterThan(.9);
+    expect(SEA_BENCHES).toHaveLength(2);
+  });
+  it('moves someone away from a bench that appears on them, and only from there', () => {
+    const f = Object.create(Festival.prototype) as Festival; Object.assign(f, { live: { theme: 'newyear' } });
+    const [x, z] = f.blockedAt(-326.6, 475.85)!; expect(f.blockedAt(x, z)).toBeUndefined(); expect(z).toBeLessThan(479);
+    for (const { seat } of seaSeats()) { const out = f.blockedAt(...seat.foot) ?? seat.foot; expect(f.blockedAt(...(out as [number, number]))).toBeUndefined(); }
+    expect(f.blockedAt(-324.6, 475.4)).toBeUndefined(); // where the way to the sea wall ends
   });
 });

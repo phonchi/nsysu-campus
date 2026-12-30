@@ -38,6 +38,14 @@ function setup(interval = 200) {
 }
 
 describe('RoomSession', () => {
+  it('comes back to the same room as the same member, later than its old poses; a refusal or another room starts anew', () => {
+    const h = setup(); h.welcome(h.wires[0]); const hello = (n: number) => h.wires[n].sent[0] as { resumeToken: string; resumeProof?: string };
+    const token = hello(0).resumeToken, was = h.session.identity!; expect(was).toMatchObject({ key: invite.key, token });
+    h.session.leave(); expect(h.session.identity).toBeUndefined(); expect(h.session.former).toEqual(was);
+    h.session.join(invite, look, h.session.former); h.welcome(h.wires[1]); expect(hello(1).resumeToken).toBe(token); expect(hello(1).resumeProof).toBeUndefined(); expect(h.session.identity!.epoch).toBeGreaterThan(was.epoch);
+    h.session.leave(); h.session.join({ ...invite, key: 'f'.repeat(32) }, look, h.session.former); h.welcome(h.wires[2]); expect(hello(2).resumeToken).not.toBe(token);
+    h.wires[2].deliver({ kind: 'error', code: 'invite' }); expect(h.session.former).toBeUndefined();
+  });
   it('節慶: takes the room state from the roster, measures the relay clock and sends requests on the state it knows', () => {
     const { session, wires, welcome, advance } = setup(), wire = wires[0], seen: unknown[] = [];
     (session as unknown as { events: { festival: (c: unknown) => void } }).events.festival = c => seen.push(c);

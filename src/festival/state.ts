@@ -21,6 +21,9 @@ export const DUSK_MS = 5000;
 
 export interface Ornament { color: number; shape: number }
 export interface Shot { at: number; by: string; color: number; pattern: Pattern; site: number }
+/** 自己寫的願望: one per person, shown to the room. `index` is the picture. */
+export interface Wish { at: number; by: string; name: string; index: number; text: string }
+export const MAX_WISHES = 8, WISH_LENGTH = 40, WISH_COOLDOWN_MS = 8000, WISH_PICTURES = 5;
 export interface FestivalState {
   rev: number;
   theme: Theme;
@@ -42,6 +45,8 @@ export interface FestivalState {
   zeroAt?: number;
   midnightAt?: number;
   shots: Shot[];
+  /** Oldest first. Kept through a change of theme. Absent in rooms and pages from before v22.1. */
+  wishes?: Wish[];
 }
 export type FestivalOp =
   | { op: 'theme'; theme: Theme }
@@ -52,7 +57,12 @@ export type FestivalOp =
   /** All three found: wrap and hide them again. */
   | { op: 'hide' }
   /** A card drawn at the wishing board, for everybody to read. */
-  | { op: 'wish'; index: number }
+  | { op: 'wish'; index: number; text?: undefined; remove?: undefined }
+  /** With `text`: the player's own wish, hung up for the room (`index` is its picture). With `remove`: taken down.
+   * They are fields of 'wish' and not ops of their own: pages and relays from before v22.1 drop a field they do not
+   * know, but close the connection on an op they do not know. */
+  | { op: 'wish'; index: number; text: string; remove?: undefined }
+  | { op: 'wish'; index: number; remove: true; text?: undefined }
   /** Where it leaves the hand and the way it flies. It is passed on and not kept: every browser draws the same arc. */
   | { op: 'snowball'; x: number; y: number; z: number; yaw: number }
   | { op: 'countdown'; when: 'now' | 'midnight' }
@@ -91,7 +101,7 @@ export function runningShow(s: FestivalState, now: number, lead = COUNT_MS + LEA
 export const festivalSky = (s: FestivalState, now: number): FestivalSky | undefined =>
   s.theme === 'off' ? undefined : runningShow(s, now) ? 'night' : s.sky;
 
-export interface OpContext { now: number; by: string; baseRev: number; seed: number }
+export interface OpContext { now: number; by: string; baseRev: number; seed: number; /** Nickname under an own wish. */ name?: string }
 export function applyFestival(s: FestivalState, op: FestivalOp, c: OpContext): { state: FestivalState } | { refused: Refusal } {
   const { now } = c, show = runningShow(s, now), next = (patch: Partial<FestivalState>) =>
     ({ state: { ...s, shots: s.shots.filter(x => now < x.at + SHOT_LIFE_MS), ...patch, rev: s.rev + 1 } });
@@ -101,7 +111,7 @@ export function applyFestival(s: FestivalState, op: FestivalOp, c: OpContext): {
     if (show) return { refused: 'busy' };
     if (s.changedAt && now - s.changedAt < THEME_COOLDOWN_MS) return { refused: 'cooldown' };
     const fresh = emptyFestival();
-    return { state: { ...fresh, rev: s.rev + 1, theme: op.theme, changedAt: now, themeRev: s.rev + 1, ...(s.midnightAt !== undefined && s.midnightAt > now && { midnightAt: s.midnightAt }), sky: op.theme === 'off' ? 'day' : 'night', seed: c.seed >>> 0 } };
+    return { state: { ...fresh, rev: s.rev + 1, theme: op.theme, changedAt: now, themeRev: s.rev + 1, ...(s.midnightAt !== undefined && s.midnightAt > now && { midnightAt: s.midnightAt }), sky: op.theme === 'off' ? 'day' : 'night', seed: c.seed >>> 0, ...(s.wishes && { wishes: s.wishes }) } };
   }
   if (s.theme === 'off') return { refused: 'theme' };
   switch (op.op) {
@@ -122,8 +132,14 @@ export function applyFestival(s: FestivalState, op: FestivalOp, c: OpContext): {
       if (s.theme !== 'xmas') return { refused: 'theme' };
       if (s.foundAt === undefined) return { refused: 'done' };
       return now < s.foundAt + PARTY_MS ? { refused: 'busy' } : next({ gifts: 0, foundAt: undefined });
-    // Passed on, not kept: the revision counts only what is stored, or a woken relay would be behind its members.
-    case 'wish': return { state: s };
+    case 'wish': {
+      const own = s.wishes?.find(w => w.by === c.by), rest = (s.wishes ?? []).filter(w => w !== own);
+      if (op.remove) return own ? next({ wishes: rest }) : { refused: 'done' };
+      // A drawn one is passed on, not kept: the revision counts only what is stored, or a woken relay would be behind its members.
+      if (op.text === undefined) return { state: s };
+      if (own && now - own.at < WISH_COOLDOWN_MS) return { refused: 'cooldown' };
+      return next({ wishes: [...rest, { at: now, by: c.by, name: cleanName(c.name), index: op.index, text: op.text }].slice(-MAX_WISHES) });
+    }
     case 'snowball': return s.theme === 'xmas' ? { state: s } : { refused: 'theme' };
     case 'countdown': {
       if (s.theme !== 'newyear') return { refused: 'theme' };
@@ -151,7 +167,18 @@ const below = (v: unknown, n: number): v is number => typeof v === 'number' && N
 const time = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 const one = <X extends string>(list: readonly X[], v: unknown): v is X => (list as readonly unknown[]).includes(v);
 const metre = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 5000;
-const SHAPES = 3;
+const SHAPES = 3, ID = /^[\w.:-]{1,64}$/;
+const line = (v: string, max: number) => [...v.normalize('NFC').replace(/[\p{C}\p{Zl}\p{Zp}<>`{}\\]/gu, ' ').replace(/\s+/g, ' ').replace(/(\p{M}{2})\p{M}+/gu, '$1').trim()].slice(0, max).join('').trim();
+const cleanName = (v: unknown) => typeof v === 'string' ? line(v, 8) : '';
+const CONTACT = /@|https?:|www\.|[a-z0-9-]\.(?:com|net|org|edu|gov|tw|io|me|cc|gg|ly|app|link|info|xyz|co|tv|site|shop|online)(?![a-z])|\b(?:line|ig|wechat|telegram|discord)\s*(?:id\b|[:=])/i;
+const RUDE = /幹你|操你|肏|[雞機]掰|婊子|賤人|賤貨|去死|他媽的|你媽的|白痴|智障|腦殘|fuck|shit|bitch|nigg/i;
+/** A wish as everybody may see it: one line of at most 40 characters, or '' when it cannot be shown (nothing left,
+ * a link, an account, a telephone number, abuse). The same text gives the same result again. */
+export function cleanWish(v: unknown): string {
+  if (typeof v !== 'string' || v.length > 400) return '';
+  const text = line(v, WISH_LENGTH), flat = text.normalize('NFKC').replace(/20\d\d[-./ ]\d{1,2}[-./ ]\d{1,2}(?!\d)/g, '日');
+  return CONTACT.test(flat) || /\d{7}/.test(flat.replace(/[\s\p{P}\p{S}]/gu, '')) || RUDE.test(flat.replace(/[\s\p{P}]/gu, '')) ? '' : text;
+}
 
 export function parseOp(v: unknown): FestivalOp | null {
   if (!record(v)) return null;
@@ -162,7 +189,11 @@ export function parseOp(v: unknown): FestivalOp | null {
     case 'ornament': return below(v.color, COLORS) && below(v.shape, SHAPES) ? { op: 'ornament', color: v.color, shape: v.shape } : null;
     case 'gift': return below(v.index, GIFTS) ? { op: 'gift', index: v.index } : null;
     case 'hide': return { op: 'hide' };
-    case 'wish': return below(v.index, WISH_COUNT) ? { op: 'wish', index: v.index } : null;
+    case 'wish': {
+      if (!below(v.index, WISH_COUNT)) return null;
+      if (v.remove === true) return { op: 'wish', index: v.index, remove: true };
+      const text = cleanWish(v.text); return text ? { op: 'wish', index: v.index, text } : { op: 'wish', index: v.index };
+    }
     case 'snowball': return metre(v.x) && metre(v.y) && metre(v.z) && metre(v.yaw) ? { op: 'snowball', x: v.x, y: v.y, z: v.z, yaw: v.yaw } : null;
     case 'countdown': return v.when === 'now' || v.when === 'midnight' ? { op: 'countdown', when: v.when } : null;
     case 'firework': return below(v.color, COLORS) && one(PATTERNS, v.pattern) && below(v.site, SITES) ? { op: 'firework', color: v.color, pattern: v.pattern, site: v.site } : null;
@@ -176,9 +207,15 @@ export function parseFestival(v: unknown): FestivalState | null {
   const ornaments: Ornament[] = [], shots: Shot[] = [];
   for (const o of v.ornaments) { if (!record(o) || !below(o.color, COLORS) || !below(o.shape, SHAPES)) return null; ornaments.push({ color: o.color, shape: o.shape }); }
   for (const x of v.shots) {
-    if (!record(x) || !time(x.at) || typeof x.by !== 'string' || !/^[\w.:-]{1,64}$/.test(x.by) || !below(x.color, COLORS) || !one(PATTERNS, x.pattern) || !below(x.site, SITES)) return null;
+    if (!record(x) || !time(x.at) || typeof x.by !== 'string' || !ID.test(x.by) || !below(x.color, COLORS) || !one(PATTERNS, x.pattern) || !below(x.site, SITES)) return null;
     shots.push({ at: x.at, by: x.by, color: x.color, pattern: x.pattern, site: x.site });
   }
+  // An odd wish is left out; it is never a reason to lose the room's festival.
+  const wishes: Wish[] = [];
+  if (Array.isArray(v.wishes)) for (const w of v.wishes.slice(-MAX_WISHES)) {
+    if (!record(w) || !time(w.at) || typeof w.by !== 'string' || !ID.test(w.by) || !below(w.index, WISH_COUNT)) continue;
+    const text = cleanWish(w.text); if (text) wishes.push({ at: w.at, by: w.by, name: cleanName(w.name), index: w.index, text });
+  }
   return { rev: v.rev, theme: v.theme, changedAt: v.changedAt, themeRev: v.themeRev, skyAt: v.skyAt, sky: v.sky, seed: v.seed, ornaments, gifts: v.gifts, shots,
-    ...(time(v.litAt) && { litAt: v.litAt }), ...(time(v.foundAt) && { foundAt: v.foundAt }), ...(time(v.zeroAt) && { zeroAt: v.zeroAt }), ...(time(v.midnightAt) && { midnightAt: v.midnightAt }) };
+    ...(time(v.litAt) && { litAt: v.litAt }), ...(time(v.foundAt) && { foundAt: v.foundAt }), ...(time(v.zeroAt) && { zeroAt: v.zeroAt }), ...(time(v.midnightAt) && { midnightAt: v.midnightAt }), ...(v.wishes !== undefined && { wishes }) };
 }

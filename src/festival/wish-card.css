@@ -1,0 +1,43 @@
+.wish-card{--kai:'DFKai-SB','BiauKai','TW-Kai','Kaiti TC','Noto Serif TC','Noto Serif CJK TC','Songti TC',serif;pointer-events:auto;position:absolute;inset:0;z-index:62;display:flex;flex-direction:column;align-items:center;justify-content:safe center;gap:18px;padding:max(20px,env(safe-area-inset-top)) 16px max(20px,env(safe-area-inset-bottom));overflow:auto;background:#141a2ed9;color:#2b1c14;font-family:'Noto Sans TC',system-ui,sans-serif;animation:wish-in .3s ease-out}
+.wish-stage{position:relative;flex:none;width:min(820px,100%,calc((100dvh - 150px)*1.62));padding-top:34px;perspective:1600px}
+.wish-cord{position:absolute;left:50%;top:-60vh;width:150px;height:calc(60vh + 40px);transform:translateX(-50%);background:linear-gradient(#b3261e,#b3261e) 50% 0/5px calc(100% - 38px) no-repeat}
+.wish-cord::after{content:'';position:absolute;inset:auto 0 0;height:40px;background:#b3261e;clip-path:polygon(47% 0,53% 0,100% 100%,95% 100%,50% 12%,5% 100%,0 100%)}
+.wish-plaque{position:relative;transform-style:preserve-3d;transform-origin:50% -40px}
+.wish-front,.wish-back{border-radius:10px;backface-visibility:hidden;-webkit-backface-visibility:hidden;background:repeating-linear-gradient(91deg,#0000 0 11px,#7a45201c 11px 12px,#0000 12px 27px,#7a452014 27px 29px),radial-gradient(120% 60% at 20% 110%,#a8683a66,#0000 70%),linear-gradient(100deg,#dcab6c,#cf9856 45%,#ddb074);box-shadow:inset 0 0 0 3px #8a572c,inset 0 0 26px #7a452055,0 18px 40px #0008}
+.wish-front{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.08fr);gap:16px;padding:20px;aspect-ratio:1.72}
+.wish-back{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:8px;transform:rotateY(180deg)}.wish-back b{font:700 clamp(110px,24vw,210px)/1 var(--kai);color:#6d2f1c}.wish-back small{color:#6d3f22;font-size:15px;letter-spacing:.2em}
+.wish-plaque::before,.wish-plaque::after{content:'';position:absolute;z-index:1;top:7px;width:11px;height:11px;border-radius:50%;background:#3a2114;box-shadow:0 0 0 2px #b3261e}.wish-plaque::before{left:calc(50% - 78px)}.wish-plaque::after{right:calc(50% - 78px)}
+.wish-art{min-height:0;overflow:hidden;border:5px solid #fdf6e3;border-radius:4px;box-shadow:0 2px 6px #5a341a88}.wish-art svg,.wish-thumb svg,.wish-pics svg{display:block;width:100%;height:100%}
+.wish-words{position:relative;min-width:0;min-height:0;display:flex;flex-direction:row-reverse;gap:12px;padding:24px 22px;border-radius:4px;background:repeating-linear-gradient(0deg,#c9ad7a12 0 1px,#0000 1px 5px),repeating-linear-gradient(90deg,#c9ad7a10 0 2px,#0000 2px 9px),#fbf3dc;box-shadow:0 2px 6px #5a341a88}
+.wish-words p{margin:0}.wish-text{flex:1;min-height:0;writing-mode:vertical-rl;font:700 clamp(22px,2.9vw,33px)/1.62 var(--kai);letter-spacing:.07em;color:#2b1c14;overflow-wrap:anywhere}.wish-text.is-long{font-size:clamp(19px,2.3vw,26px)}
+.wish-who{align-self:flex-end;writing-mode:vertical-rl;font:700 16px/1.4 var(--kai);letter-spacing:.08em;color:#5d4030;padding-bottom:74px;max-height:100%}
+.wish-seal{position:absolute;left:18px;bottom:20px;display:grid;place-items:center;width:58px;height:58px;padding:5px;border:3px solid #c22f22;border-radius:7px;color:#c22f22;font:700 20px/1.08 var(--kai);white-space:pre;text-align:center;transform:rotate(-4deg);opacity:.9}
+.wish-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:10px}
+.walkthrough .wish-card .walk-button{min-height:46px;padding:0 18px;border:2px solid #2a2c4a;border-radius:12px;background:#fbf6ea;color:#1d2a3a;font-size:15px;font-weight:700}.walkthrough .wish-card .walk-button.primary{background:#e9b949}
+.walkthrough .wish-card :focus-visible{outline:3px solid #ffd46a;outline-offset:2px}
+.wish-sheet{flex:none;width:min(600px,100%);padding:20px 22px;border:2px solid #2a2c4a;border-radius:16px;background:#fbf6ea;color:#1d2a3a}
+.wish-sheet h2{margin:0 0 14px;font-size:21px}.wish-sheet label{display:grid;gap:6px;font-weight:700}.wish-sheet input{width:100%;min-height:50px;padding:0 14px;border:2px solid #2a2c4a;border-radius:12px;background:#fff;color:#1d2a3a;font-size:17px}
+.wish-left{display:block;margin-top:4px;text-align:right;font-size:13px;color:#56657a}.wish-left.is-over,.wish-warn{color:#b3261e;font-weight:700}.wish-warn{min-height:22px;margin:0 0 6px;font-size:14px}
+.wish-pics{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}.walkthrough .wish-pics button{aspect-ratio:.9;padding:0;overflow:hidden;border:3px solid #0000;border-radius:10px;background:none;cursor:pointer}.walkthrough .wish-pics button[aria-pressed=true]{border-color:#c22f22;box-shadow:0 0 0 2px #fbf6ea,0 0 0 4px #c22f22}
+.wish-note{margin:14px 0;font-size:14px;line-height:1.65;color:#41506a}
+.wish-list{display:grid;gap:8px;margin-bottom:16px}.walkthrough .wish-item{display:grid;grid-template-columns:58px minmax(0,1fr);align-items:center;column-gap:14px;min-height:72px;padding:6px 12px 6px 6px;border:2px solid #2a2c4a33;border-radius:12px;background:#fff;color:#1d2a3a;text-align:left;font-size:16px;line-height:1.45;cursor:pointer}
+.wish-item>span{overflow-wrap:anywhere}.wish-item .wish-thumb{grid-row:span 2;width:58px;height:62px;overflow:hidden;border-radius:7px}.wish-item small{color:#56657a;font-size:13px}
+.walkthrough .wish-slip{pointer-events:auto;position:absolute;left:20px;top:44%;z-index:28;display:grid;gap:3px;max-width:min(280px,calc(100vw - 40px));padding:10px 14px;border:2px solid #8a572c;border-left:7px solid #b3261e;border-radius:8px;background:#f6e6bf;color:#2b1c14;text-align:left;cursor:pointer;animation:wish-slip .5s ease-out}.wish-slip span{overflow-wrap:anywhere;font-size:14px;line-height:1.5}
+.walkthrough:is(.is-photo,.is-overview,.is-festive-watch,.is-festive-count) .wish-slip,.walkthrough:has(:is(.q-dialog,.walk-menu,.walk-welcome,.campus-journal,.wish-card):not([hidden])) .wish-slip,.walkthrough:has(.wish-card:not([hidden])) :is(.fest-chip,.fest-panel,.fest-unwatch,.walk-status,.q-toast){display:none}
+/* The entrance: down on the cord and swinging, over to the front, the picture, the words, the seal. */
+.is-coming .wish-cord{animation:wish-cord 1.3s cubic-bezier(.3,1.3,.5,1) both}
+.is-coming .wish-plaque{animation:wish-drop 1.5s cubic-bezier(.3,1.25,.5,1) both,wish-turn .9s 1.35s cubic-bezier(.5,0,.3,1) both}
+.is-coming .wish-art svg{animation:wish-art 1.5s 2s ease-out both}.is-coming .wish-text span{animation:wish-ink .4s calc(2.35s + var(--i)*.09s) ease-out both}
+.is-coming .wish-who{animation:wish-ink .5s 4.35s ease-out both}.is-coming .wish-seal{animation:wish-seal .35s 4.75s cubic-bezier(.3,1.5,.6,1) both}
+.is-calm .wish-stage{animation:wish-in .6s ease-out}
+@keyframes wish-in{from{opacity:0}}
+@keyframes wish-cord{from{transform:translate(-50%,-80vh)}}
+@keyframes wish-drop{0%{translate:0 -80vh;rotate:-3deg}55%{translate:0 0;rotate:2.4deg}75%{rotate:-1.2deg}90%{rotate:.5deg}to{translate:0 0;rotate:0deg}}
+@keyframes wish-turn{from{transform:rotateY(180deg)}to{transform:rotateY(0)}}
+@keyframes wish-art{from{opacity:0;transform:scale(1.18)}}
+@keyframes wish-ink{from{opacity:0;filter:blur(5px)}}
+@keyframes wish-seal{from{opacity:0;transform:rotate(-14deg) scale(1.9)}}
+@keyframes wish-slip{from{opacity:0;translate:-40px 0}}
+@media(max-width:759px) and (orientation:portrait){.wish-stage{width:min(400px,100%,calc((100dvh - 210px)*.68))}.wish-front{grid-template-columns:none;grid-template-rows:minmax(0,1.15fr) minmax(0,1fr);aspect-ratio:.68;gap:12px;padding:20px 14px 14px}
+.wish-words{display:block;padding:18px 18px}.wish-text{writing-mode:horizontal-tb;font-size:clamp(20px,5.8vw,25px);line-height:1.55}.wish-text.is-long{font-size:clamp(17px,4.9vw,21px)}.wish-who{position:absolute;left:18px;right:90px;bottom:18px;writing-mode:horizontal-tb;padding:0;font-size:15px}.wish-seal{left:auto;right:16px;bottom:14px;width:52px;height:52px;font-size:18px}.wish-actions{gap:8px}.wish-sheet{padding:18px 16px}}
+@media(max-height:480px){.wish-sheet{padding:10px 18px}.wish-sheet h2{margin-bottom:4px;font-size:18px}.wish-sheet input{min-height:44px}.wish-left{margin-top:0}.wish-warn{min-height:20px;margin:0}.wish-pics{width:330px}.wish-note{margin:6px 0;font-size:13px;line-height:1.5}.wish-card{gap:10px;padding-block:8px}.wish-stage{padding-top:22px;width:min(560px,100%,calc((100dvh - 96px)*1.72))}.wish-front{padding:12px;gap:10px}.wish-words{padding:12px}.wish-text{font-size:18px}.wish-text.is-long{font-size:15px}.wish-seal{width:40px;height:40px;font-size:13px;left:10px;bottom:10px}.wish-who{font-size:13px;padding-bottom:52px}.walkthrough .wish-card .walk-button{min-height:44px;padding:0 13px}}

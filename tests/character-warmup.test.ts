@@ -49,7 +49,7 @@ it('samples the actual skinned, fog/map/gradient-map material families and their
       expect(mesh.isSkinnedMesh,id).toBe(true);expect(mesh.geometry.attributes.skinIndex,id).toBeDefined();
       expect(material.isMeshToonMaterial,id).toBe(true);expect(material.fog,id).toBe(true);expect(material.map,id).toBe(original.map);expect(material.gradientMap,id).toBe(RAMP);
       expect(material.transparent,id).toBe(false);expect(material.depthWrite,id).toBe(true);expect(material.opacity,id).toBe(transparent?.5:1);
-      expect(material.userData.characterCoverage,id).toBe(true);expect(material.customProgramCacheKey(),id).toBe(original.customProgramCacheKey()+'|character-coverage-v1');
+      expect(material.userData.characterCoverage,id).toBe(true);expect(material.customProgramCacheKey(),id).toBe(original.customProgramCacheKey()+'|character-coverage-v2');
       expect(original.transparent,id).toBe(false);expect(mesh.skeleton,id).not.toBe(body(sources.get(id)!).skeleton);
     }
   }

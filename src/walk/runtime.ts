@@ -14,6 +14,7 @@ import {propPoints,entranceBenchPoints,storySeatPoints,interiorPoints,roomChairP
 import {createAmenityScreen,lifePanelHtml} from './amenity-ui';
 import {NightMarket,nightLifeEntries,nightSites} from '../world/night-market';
 import {Festival} from '../festival/festival';
+import {seaSeats} from '../festival/scenery';
 import type {Head} from '../festival/costume';
 import {BackhillTrail} from '../world/backhill-trail';
 import {MacaqueTroops,MACAQUE,MACAQUE_ENTRY,backhillTrailLines,planMacaqueTroops} from '../world/macaque-troops';
@@ -305,7 +306,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   sun.shadow.bias = -.0001; sun.shadow.normalBias = .12; scene.add(sun, sun.target);
   const sky = new CampusSky(scene, sun, renderer);
   // Night fill that travels with the player so characters never turn into silhouettes after dark.
-  const fill = new T.PointLight('#d8e2ff', 0, 9, 1.4); scene.add(fill); // cool moonlit fill (art-direction-v4 §2.2)
+  const fill = new T.PointLight('#d8e2ff', 0, 9, .5); scene.add(fill); // cool moonlit fill (art-direction-v4 §2.2)
   let post = TIERS[tier].post ? new PostPipeline(renderer, TIERS[tier].samples) : undefined;
   /** Tier changes touch DPR, post chain, bloom, shadows and outline reach together. */
   let tufts: GrassTufts | undefined, clouds: T.InstancedMesh | undefined;
@@ -509,6 +510,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   function chooseMode(isOverview: boolean, campusBuilding = false) {
     if(sceneLoading)return;
     if(isOverview)navIntent = undefined; // looking around in overview: do not yank the player back when the navmesh lands
+    if (isOverview) festival?.closePanel();
     overview = isOverview; walking = true;
     host.classList.toggle('is-overview', isOverview); get('.walk-welcome').hidden = true;
     orbit.enabled = isOverview;
@@ -806,7 +808,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   let openPartyConfirmation: (() => void) | undefined;
   function setMenu(open: boolean, tab?: string) {
     menu.hidden = !open;
-    if (open) { notebook?.close(); input.release(); /* the map is a glance: guidance stays and resumes on close (motion is paused while the menu is open) */ if (tab !== 'map') { clearAuto(); autoFollow = false; } if (tab) showTab(tab); menu.querySelector<HTMLElement>('[data-tab][aria-selected=true]')?.focus(); }
+    if (open) { festival?.closePanel(); notebook?.close(); input.release(); /* the map is a glance: guidance stays and resumes on close (motion is paused while the menu is open) */ if (tab !== 'map') { clearAuto(); autoFollow = false; } if (tab) showTab(tab); menu.querySelector<HTMLElement>('[data-tab][aria-selected=true]')?.focus(); }
     get('[data-action=menu]').setAttribute('aria-pressed', String(open));
   }
   function showTab(tab: string) {
@@ -1010,8 +1012,13 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   let rhythmKeyTimestamp:number|undefined;
   const captureRhythmKey=(event:KeyboardEvent)=>{if(event.key.toLowerCase()==='e')rhythmKeyTimestamp=event.timeStamp;};
   window.addEventListener('keydown',captureRhythmKey,{capture:true});
+  // Esc with a locked mouse goes to the browser, not to the page: in 觀賞模式 losing the lock brings the interface back.
+  let restoredAt=-Infinity;
+  const lockLost=()=>{if(!document.pointerLockElement&&festival?.watching&&input.mode==='walk'&&document.hasFocus()){restoredAt=performance.now();festival.showUi();}};
+  document.addEventListener('pointerlockchange',lockLost);
   const input = new WalkInput(renderer.domElement, get('.walk-joystick'), get('.walk-stick'), {
     modal(k, mode) {
+      if(festival?.wishOpen){festival.wishKey(k);return;}
       if (menuOpen() && (k === 'k' || (k === 'escape' && menu.classList.contains('is-map')))) {
         setMenu(k === 'k' && !menu.classList.contains('is-map'), 'map'); return;
       }
@@ -1029,12 +1036,17 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       else if (mode === 'menu') { if (k === 'j') { openNotebook(); return; } if (k === 'h') { toggleHelp(); return; } if (k === 'escape') setMenu(false); else if (k === '/') { setMenu(true, 'play'); get<HTMLInputElement>('.walk-search input').focus(); } }
     },
     press(k) {
+      if(k==='escape'&&performance.now()-restoredAt<400)return; // the same Esc that let go of the mouse
+      if(k==='escape'&&festival?.watching){festival.showUi();return;}
+      if(k==='escape'&&festival?.panelOpen){festival.closePanel();return;}
       if(v12?.locked&&k==='escape'){if((v12.fitness.equipment||v12.onBus)&&v12.key(k))return;setMenu(!menuOpen(),'play');return;}
       if(v12?.key(k))return;
       if(passenger.carried){liftKey(k);return;}
       if(gestures.open){gestures.key(k);return;}
       if(k==='t'){toggleGestures();return;}
       if(liftKey(k))return;
+      if (k === 'f') { if (!overview) festival?.togglePanel(); return; }
+      if (k === 'x') { festival?.quick(); return; }
       if (k === 'j') { openNotebook(); return; }
       if (k === 'h') { toggleHelp(); return; }
       if (k === 'escape' && campusEvents?.activity && !eventPaused()) { cancelCampusActivity(); return; }
@@ -1126,6 +1138,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       case 'jump': avatar.cancelGesture();groundPoses.stand();gestures.close();clearAuto(true); input.jump = true; break;
       case 'reset': if (menuOpen()) setMenu(false); resetToSpawn(); break;
       case 'menu': setMenu(!menuOpen(), 'play'); break;
+      case 'festival': if(!menuOpen()&&!overview)festival?.togglePanel(); target.closest<HTMLElement>('button')?.blur(); break;
       case 'help': toggleHelp(); break;
       case 'journal': openNotebook(); break;
       case 'photo': enterPhoto(); break;
@@ -1424,7 +1437,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     cancelPendingParty();
     party?.dispose(); party = undefined;
     clearPassenger();stopLifeSync?.();nightMarket?.dispose();festival?.dispose();macaques?.dispose();v12?.dispose();eateries?.dispose();disposeEateryShared();gestures.dispose();alive = false; stopLoadingTips(); campusUi?.dispose(); clearTimeout(statusTimer); cancelAnimationFrame(frameId);
-    characterQa.dispose(); input.dispose(); window.removeEventListener('keydown',captureRhythmKey,{capture:true});document.removeEventListener('visibilitychange', soundVisibility); window.removeEventListener('campus-storage-error',storageFailed); window.removeEventListener('resize', resize); orbit.dispose(); navigation?.dispose();
+    characterQa.dispose(); input.dispose(); document.removeEventListener('pointerlockchange',lockLost); window.removeEventListener('keydown',captureRhythmKey,{capture:true});document.removeEventListener('visibilitychange', soundVisibility); window.removeEventListener('campus-storage-error',storageFailed); window.removeEventListener('resize', resize); orbit.dispose(); navigation?.dispose();
     eventQueue.clear(); npcs?.releaseAllBorrowed(); eventInvite.remove();
     encounterScene.dispose();
     notebook?.dispose(); director?.dispose(); characterWarmup?.dispose();npcs?.dispose(); photo.dispose(); spotField?.dispose();
@@ -1493,7 +1506,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   let playerSeat:Seat|undefined;
   const eventPose=new EventPlayerPose(sitting=>{
     if(sitting){bike.riding=false;avatar.riding=false;physics.setRiding(false,avatar.heading);clearAuto();autoFollow=false;}
-    if(sitting&&playerSeat){avatar.setSeated(true,playerSeat.spec.yaw,playerSeat);rig.setSeated(true);}
+    if(sitting&&playerSeat){avatar.setSeated(true,playerSeat.spec.yaw,playerSeat);if(playerSeat.id.startsWith('amenity:festival-seats/'))rig.setSeated(true,playerSeat.spec.yaw,.27);else rig.setSeated(true);}
     else {if(playerSeat)npcs?.seats.release(playerSeat.id,'player');playerSeat=undefined;avatar.setSeated(false);rig.setSeated(false);rig.poseView=undefined;}
   });
   // v17 生活互動: free sitting shares eventPose; its target is `seat:<registry id>`.
@@ -1529,6 +1542,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     say,toast:text=>{if(director)director.ui.toast('item',text);else say(text,3000);},cue:id=>sound.cue(id),mood:theme=>{festiveMood=theme==='off'?undefined:theme;},
     sky:()=>sky.preset,setSky:applySky,onWater:()=>!!v12?.ownsMotion&&!v12.onBus,goTo:(x,z,label)=>{walkToPoint(new T.Vector3(x,terrainRef?terrainRef.heightAt(x,z):0,z),label);},
     palette:()=>look().palette,fact:id=>{const card=campusInfo?.buildings[{admin:'AD',library:'IL',seawall:'GALLERY'}[id]];return card?.summary&&`${card.name}：${card.summary}`;},
+    seats:on=>{if(on)amenities?.register('festival-seats',seaSeats().map(({id,seat})=>({id,kind:'sit' as const,label:'坐下・看煙火',position:seat.foot,seat,entry:LIFE_ENTRIES.bench})));else amenities?.unregister('festival-seats');},
     heads:()=>{
       const out:Head[]=[],me=avatar.headBone;
       if(me)out.push({id:'me',name:'你',me:true,bone:me,shown:!rig.firstPerson&&rig.avatarOpacity>.95&&avatar.root.visible});
@@ -1542,7 +1556,9 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       return {x:+(p.x-Math.sin(yaw)*.45+Math.cos(yaw)*.2).toFixed(2),y:+(p.y+1.35).toFixed(2),z:+(p.z-Math.cos(yaw)*.45-Math.sin(yaw)*.2).toFixed(2),yaw:+yaw.toFixed(3)};
     },
     cheer:()=>{const far=festival?.state.theme==='newyear',p=physics.position;npcs?.celebrate(p,45,far?new T.Vector3(p.x-200,p.y,p.z+40):new T.Vector3(-49,p.y,107));},
-    free:()=>walking&&!overview&&!!terrainRef&&!menuOpen()&&!notebook?.open&&!director?.blocking&&!photo.active&&!guide.open});
+    free:()=>walking&&!overview&&!!terrainRef&&!menuOpen()&&!notebook?.open&&!director?.blocking&&!photo.active&&!guide.open&&!festival?.wishOpen,
+    busy:()=>!walking||overview||passenger.carried||!!v12?.ownsMotion||!!v12?.locked||chase.active||!!rhythm||!!quiz?.open||miniGameActive||!!eateries?.active||encounters?.active?.phase==='active',
+    nickname:()=>look().nickname,touch:()=>coarse||host.classList.contains('has-touch')});
   host.addEventListener('festival-menu',()=>setMenu(true,'festival'));host.addEventListener('festival-close',()=>setMenu(false));
   const underRoof={at:0,value:false},roofFrom=new T.Vector3(),roofTo=new T.Vector3();
   function updateFestival(dt:number,time:number){
@@ -1551,6 +1567,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
       underRoof.at=time;roofFrom.copy(physics.position).y+=1.8;roofTo.copy(roofFrom).y+=24;
       underRoof.value=physics.sweep(roofFrom,roofTo,.15)<23.5||physics.sweep(roofFrom.copy(camera.position),roofTo.copy(camera.position).setY(camera.position.y+24),.1)<23.5;
     }
+    rig.skyView=festival.state.theme==='newyear';
     const placed=festival.update(dt,{camera,foot:physics.position,bufferHeight:renderer.domElement.height,sheltered:underRoof.value,overview,elsewhere:!!eateries?.active||!!v12?.fitness.portal});
     if(laterSky&&!festival.skyLocked){const p=laterSky;laterSky=undefined;applySky(p);}
     if(!placed)return;
@@ -1625,7 +1642,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     return !!npcs && !npcs.isAbsent(id) && !npcs.get(id)?.talking && !storyUsesNpc(id) && !(id==='m3-thief' && (chase.active || miniGameActive));
   }
   function eventPaused() {
-    return !!v12?.ownsMotion || !!v12?.waterEvents?.blocking || document.hidden || campusEventsPaused({walking:walking && storyStarted && routesValidated,overview,dialogue:!!director?.ui.dialogueOpen,
+    return !!festival?.wishOpen || !!v12?.ownsMotion || !!v12?.waterEvents?.blocking || document.hidden || campusEventsPaused({walking:walking && storyStarted && routesValidated,overview,dialogue:!!director?.ui.dialogueOpen,
       menu:menuOpen(),notebook:!!notebook?.open,photo:photo.active,game:miniGameActive||chase.active||!!quiz?.open,
       blocking:!!director?.blocking,encounter:!!encounters?.active,guide:guide.open});
   }
@@ -1646,18 +1663,18 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   });
   function updateCampusActivity(dt:number,time:number) {
     if(!campusEvents || !quests || !director || !npcs)return;
-    const a=campusEvents.activity;
+    const a=campusEvents.activity,quiet=!!festival?.watching&&(!a||a.phase==='invited'); // no invitation over the fireworks
     if(a && (a.event.when!==sky.preset || (!eventPaused() && (questDistance(a.event.anchor)>(a.event.radius??25)+10 || !eventNpcAvailable(a.definition.host) ||
       (a.definition.prepare??[]).some(r=>r.kind==='move'&&!eventNpcAvailable(r.npc))))))cancelCampusActivity();
     const paused=eventPaused();
     eventWalkSeconds=paused?eventWalkSeconds:npcs.borrowedMoving?eventWalkSeconds+dt:0;
     if(eventMoveFailed || eventWalkSeconds>90) {eventMoveFailed=false;cancelCampusActivity();}
     eventQueue.flush(paused);
-    eventQueue.push(campusEvents.update(dt,eventWorld(),paused || eventQueue.busy));eventQueue.flush(paused);
+    eventQueue.push(campusEvents.update(dt,eventWorld(),paused || quiet || eventQueue.busy));eventQueue.flush(paused);
     if(eventMoveFailed){eventMoveFailed=false;cancelCampusActivity();return;}
     updateActivityPresentation(paused);
     if(!eventQueue.busy && !campusEvents.activity) {try{eventStorage?.commit();eventCommitted=campusEvents.snapshot();}catch{eventStorage?.discard();storageFailed();}}
-    eventInvite.hidden=paused || campusEvents.activity?.phase!=='invited';
+    eventInvite.hidden=paused || quiet || campusEvents.activity?.phase!=='invited';
     host.classList.toggle('has-campus-event-invite',!eventInvite.hidden);
     director.ui.root.classList.toggle('event-paused',paused);
     void time;
@@ -2217,7 +2234,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
   /** Close enough to talk to the person being walked to: stop short rather than lean on them. */
   const atAutoPerson = () => { if (!autoTarget?.startsWith('npc:')) return false; const n = npcs?.get(autoTarget.slice(4)); return !!n && Math.hypot(n.position.x - physics.position.x, n.position.z - physics.position.z) < NPC_ARRIVE && Math.abs(n.position.y - physics.position.y) < 1.2; };
   /** At the end of a walk, turn to what the walk was for, so it is in the picture without the player hunting for it. */
-  function cameraBlocked(){return !!v12?.locked || passenger.carried || gestures.open || !walking || overview || !!notebook?.open || menuOpen() || !!director?.blocking || photo.active || !!quiz?.open || guide.open || chase.active || recoveryFailed;}
+  function cameraBlocked(){return !!festival?.wishOpen || !!v12?.locked || passenger.carried || gestures.open || !walking || overview || !!notebook?.open || menuOpen() || !!director?.blocking || photo.active || !!quiz?.open || guide.open || chase.active || recoveryFailed;}
   /** A 哈瑪星 card opened at its landing, or a walk that ends there: turn to the shop or landmark itself.
    * The desktop card covers the left of the view and the phone sheet the lower half, so the subject is
    * set right of centre or a little higher. Free, locked and first-person cameras keep their own view. */
@@ -2303,7 +2320,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     const wasRiding=bike.riding;
     const externalMode=passenger.carried?passenger.motion:bike.riding?BIKE_MOTION:WALK_MOTION;
     const actorBodies=npcs?.bodies(physics.position)??[];
-    const motionPaused=!walking||overview||menuOpen()||!!notebook?.open||!!director?.blocking||photo.active||guide.open||!!quiz?.open||gestures.open;
+    const motionPaused=!walking||overview||menuOpen()||!!notebook?.open||!!director?.blocking||photo.active||guide.open||!!quiz?.open||gestures.open||!!festival?.wishOpen;
     const extraFoot=v12?.update(realDt,input.direction(rig.forward),actorBodies,sky.preset,externalMode,motionPaused,dt,input.running);
     if(extraFoot && !physics.position.equals(extraFoot))physics.carry(extraFoot);
     if(rhythm?.round.spec.presentation==='surf'&&!v12?.surfActive)cancelCampusActivity();
@@ -2330,17 +2347,17 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     if(!passenger.carried&&carriedCamera){rig.yaw=carriedCamera.doorYaw??carriedCamera.yaw;rig.pitch=carriedCamera.pitch;rig.distance=carriedCamera.distance;rig.locked=carriedCamera.locked;carriedCamera=undefined;rig.snap(physics.position);rig.protect();}
     // Publish this frame's passenger state before accepting input between frames. The opening
     // frame must already accept walking; a one-frame lag discards the first exit key/pointerdown.
-    input.mode = passenger.carried||v12?.locked?'carried':gestures.open?'menu':director?.ui.dialogueOpen ? 'dialogue' : guide.open || notebook?.open || menuOpen() || quiz?.open ? 'menu' : photo.active ? 'photo' : 'walk';
+    input.mode = passenger.carried||v12?.locked?'carried':gestures.open?'menu':director?.ui.dialogueOpen ? 'dialogue' : guide.open || notebook?.open || menuOpen() || quiz?.open || festival?.wishOpen ? 'menu' : photo.active ? 'photo' : 'walk';
     scheduleNpcs();
-    const pausedEvents = !!v12?.ownsMotion || !!v12?.waterEvents?.blocking || passenger.carried || gestures.open || !walking || overview || !!notebook?.open || menuOpen() || !!director?.blocking || photo.active || !!quiz?.open || chase.active || autoPath.length > 0;
-    encounters?.update(dt, encounterWorld(), pausedEvents || !!campusEvents?.activity || eventQueue.busy);
+    const pausedEvents = !!festival?.wishOpen || !!v12?.ownsMotion || !!v12?.waterEvents?.blocking || passenger.carried || gestures.open || !walking || overview || !!notebook?.open || menuOpen() || !!director?.blocking || photo.active || !!quiz?.open || chase.active || autoPath.length > 0;
+    encounters?.update(dt, encounterWorld(), pausedEvents || !!campusEvents?.activity || eventQueue.busy || !!festival?.watching&&encounters.active?.phase!=='active');
     animateEncounter(dt, time, pausedEvents);
     if (!notebook?.open && !menuOpen() && !director?.blocking) quests?.update(questWorld());
     // The avatar ends a pose by itself when it leaves the ground; keep the camera and the menu's toggle in step.
     if(groundPoses.current&&avatar.groundPose!==groundPoses.current)groundPoses.stand();
     groundPoses.tick();
     if (walking && !overview && !recoveryFailed && !carried && !passenger.carried && !extraFoot && !v12?.ownsMotion) {
-      const speedScale = gestures.open || photo.active || notebook?.open || menuOpen() ? 1 : steer(time, dt);
+      const speedScale = gestures.open || photo.active || notebook?.open || menuOpen() || festival?.wishOpen ? 1 : steer(time, dt);
       // Dialogue and chapter cards hold the player; Space advances like E.
       if (director?.blocking) { direction.set(0, 0, 0); if (input.takeJump()) director.press(); }
       // A dialogue ends the walk under way (its goal may be out of date by the end); G's walk resumes to whatever is next.
@@ -2483,14 +2500,16 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     sky.update(dt, overview ? orbit.target : physics.position, overview, v12?.onOpenWater);
     v12?.updateWaterLabels(camera, !overview && !motionPaused && !v12.locked, time);
     if (sound.enabled) { sound.setMood(festiveMood ?? sky.preset); sound.duck(!!director?.ui.dialogueOpen); }
-    fill.position.set(physics.position.x, physics.position.y + 2.6, physics.position.z);
-    fill.intensity += ((sky.preset === 'night' ? 4 : sky.preset === 'sunset' ? 1.2 : 0) - fill.intensity) * Math.min(1, dt * 2);
+    fill.intensity += ((sky.preset === 'night' ? 1.9 : sky.preset === 'sunset' ? .6 : 0) - fill.intensity) * Math.min(1, dt * 2);
     animateCampus(world, time);
     updateFestival(dt, time);
     party?.render(time, dt, camera, !overview && !menuOpen() && !notebook?.open && !photo.active);
     campusUi?.update(camera, overview, physics.position, time);
     const look = lerpLook(POST_LOOKS[sky.fromPreset], POST_LOOKS[sky.preset], sky.progress);
     if (qaEye) { camera.position.set(...qaEye.at); camera.lookAt(...qaEye.to); camera.updateMatrixWorld(); }
+    // Beside the camera at chest height, so it reaches a face from the front: from overhead it lit the brow and left the chin black.
+    { const dx = camera.position.x - physics.position.x, dz = camera.position.z - physics.position.z, d = Math.hypot(dx, dz), k = d < .3 ? 0 : 2.2 / d;
+      fill.position.set(physics.position.x + dx * k, physics.position.y + (k ? 1.35 : 1.9), physics.position.z + dz * k); }
     if (post) { post.look = look; post.render(scene, camera); }
     else { renderer.toneMappingExposure = look.exposure; renderer.setRenderTarget(null); renderer.render(scene, camera); }
     photo.afterRender();

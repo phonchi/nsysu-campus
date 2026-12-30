@@ -3,13 +3,29 @@
 .fest-count small{font-size:clamp(17px,3.4vw,26px);font-weight:700;letter-spacing:.06em}
 .fest-count.is-zero b{color:#ffd46a}
 .walkthrough .fest-chip{pointer-events:auto;position:absolute;right:20px;top:calc(max(20px,env(safe-area-inset-top)) + 60px);z-index:26;min-height:44px;padding:0 16px;border-radius:999px;border:2px solid #2a2c4a;background:#a3261e;color:#fff6dc;font-weight:700}
-.fest-ask{pointer-events:auto;position:absolute;left:50%;top:max(84px,env(safe-area-inset-top));transform:translateX(-50%);z-index:46;width:min(400px,calc(100vw - 32px));padding:16px 18px;border:2px solid #2a2c4a;border-radius:14px;background:#fbf6ea;color:#1d2a3a;font-family:'Noto Sans TC',system-ui,sans-serif}
-.fest-ask strong{font-size:17px}.fest-ask p{margin:6px 0 12px;font-size:14px;line-height:1.6}.fest-ask div{display:flex;gap:8px;flex-wrap:wrap}
-.walkthrough .fest-ask .walk-button{min-height:44px;padding:0 16px;border:2px solid #2a2c4a;border-radius:12px;background:#fff;color:#1d2a3a;font-weight:700}.walkthrough .fest-ask .walk-button.primary{background:#e9b949}
+.fest-chip kbd,.fest-unwatch kbd{margin-left:8px;padding:1px 7px;border:1px solid currentColor;border-radius:6px;font:700 12px/1.4 system-ui;opacity:.85}
+.walkthrough.has-touch :is(.fest-chip,.fest-unwatch) kbd{display:none}@media(pointer:coarse){:is(.fest-chip,.fest-unwatch) kbd{display:none}}
+.walkthrough .walk-icon[data-action=festival]{position:relative}
+.walkthrough .walk-icon.has-news::after{content:'';position:absolute;top:-5px;right:-5px;width:14px;height:14px;border:2px solid #2a2c4a;border-radius:50%;background:#d9432f}
+.fest-panel{pointer-events:auto;position:absolute;right:20px;top:calc(max(20px,env(safe-area-inset-top)) + 56px);z-index:27;width:312px;max-width:calc(100vw - 24px);max-height:calc(100dvh - 100px);overflow:auto;padding:10px 14px 12px;border:2px solid #2a2c4a;border-radius:14px;background:#fbf6ea;color:#1d2a3a;font-family:'Noto Sans TC',system-ui,sans-serif}
+@media(max-width:900px){.walkthrough:has(.fest-panel:not([hidden])) .q-banner{visibility:hidden}}
+.fest-panel header{display:flex;align-items:center;justify-content:space-between}.fest-panel header strong{font-size:17px}.fest-panel p{margin:4px 0 8px;font-size:14px;line-height:1.6}
+.walkthrough .fest-panel .walk-icon{border:0;background:none;box-shadow:none;margin-right:-8px}
+.walkthrough .fest-panel .fest-row{margin:6px 0 8px}
+.walkthrough .fest-panel .walk-button{min-height:44px;padding:0 14px;border:2px solid #2a2c4a;border-radius:12px;background:#fff;color:#1d2a3a;font-weight:700}
+.walkthrough .fest-panel .walk-button:is([aria-pressed=true],.is-main){background:#e9b949}
+.walkthrough .fest-panel .fest-all{min-height:44px;padding:0;border:0;background:none;color:#235f6d;font:inherit;font-size:14px;font-weight:700;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.walkthrough .fest-unwatch{pointer-events:auto;position:absolute;right:20px;bottom:max(28px,env(safe-area-inset-bottom));z-index:45;min-height:44px;padding:0 16px;border:1px solid #fff6dc88;border-radius:999px;background:#0a102099;color:#fff6dc;font-weight:700}
 .fest-row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px}.fest-row .walk-button{padding:0 14px}
 .walkthrough .walk-menu .fest-row .walk-button[aria-pressed=true]{background:#e9b949}.fest-row .walk-button:disabled{opacity:.5;cursor:default}
 .fest-row i{display:inline-block;width:14px;height:14px;margin-right:6px;border:1px solid #2a2c4a;border-radius:50%;vertical-align:-2px}
 .fest-list{margin:6px 0 10px;padding-left:20px;line-height:1.8}.fest-calm{display:flex;align-items:center;gap:8px;min-height:44px;margin-top:6px}.fest-calm input{width:20px;height:20px}
-.walkthrough.is-photo .fest-chip,.walkthrough.is-photo .fest-ask,.walkthrough:has(.q-dialog:not([hidden])) .fest-ask,.walkthrough:has(.q-dialog:not([hidden])) .fest-chip,.walkthrough:has(.walk-menu:not([hidden])) .fest-ask,.walkthrough:has(.walk-welcome:not([hidden])) .fest-chip{display:none}
-.walkthrough.is-festive-count :is(.q-toast,.q-hint,.walk-status,.encounter-card,.walk-v12-status,.fest-ask){visibility:hidden!important}
-@media(max-width:759px){.fest-count{top:22%}.walkthrough .fest-chip{right:12px;top:calc(12px + 126px)}}
+.walkthrough:is(.is-photo,.is-overview) :is(.fest-chip,.fest-panel,.fest-unwatch),.walkthrough:has(:is(.q-dialog,.walk-menu,.walk-welcome,.campus-journal):not([hidden])) :is(.fest-chip,.fest-panel,.fest-unwatch),.walkthrough:has(.fest-panel:not([hidden])) :is(.fest-chip,.q-toast){display:none}
+.walkthrough.is-festive-count :is(.q-toast,.q-hint,.walk-status,.encounter-card,.walk-v12-status){visibility:hidden!important}
+/* 觀賞模式: everything that is not needed to look and walk is away. What the player must answer stays. */
+.walkthrough.is-festive-watch>:not(.walk-canvas,.walk-menu,.walk-attrib,.walk-lift,.walk-welcome,.walk-loading,.photo-bar,.walk-guide,.walk-v12-panel,.walk-v12-busride,.walk-water-fade,.walk-gestures,.campus-journal,.walk-joystick,.q-layer,.fest-count,.fest-chip,.fest-unwatch,.fest-panel,.wish-card),
+.walkthrough.is-festive-watch>.q-layer>:not(.q-dialog,.q-log,.q-chapter,.q-chapter-veil,.q-safe-insets){visibility:hidden!important;pointer-events:none!important}
+.walkthrough.is-festive-watch>:is(.walk-hudbar,.walk-minimap,.walk-actions,.walk-labels) *{visibility:hidden!important;pointer-events:none!important}
+.walkthrough.is-festive-watch .fest-chip{top:auto;right:160px;bottom:max(28px,env(safe-area-inset-bottom));z-index:45;border:1px solid #fff6dc88;background:#a3261eb0}
+@media(max-width:759px){.fest-count{top:22%}.walkthrough .fest-chip{right:12px;top:calc(12px + 126px)}.fest-panel{right:12px;top:calc(12px + 104px);max-height:calc(100dvh - 330px)}
+.walkthrough .walk-hudbar [data-action=help]{display:none}.walkthrough .fest-unwatch{right:12px}.walkthrough.is-festive-watch .fest-chip{top:auto;right:12px;bottom:calc(max(28px,env(safe-area-inset-bottom)) + 54px)}}

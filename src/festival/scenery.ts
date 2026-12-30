@@ -5,7 +5,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Obstacle } from '../walk/obstacles';
 import { GIFTS, MAX_ORNAMENTS, taipeiDate, type Ornament, type Theme } from './state';
 import { FESTIVE_COLORS } from './effects';
-import { random, TREE } from './show';
+import { LAUNCH, random, TREE } from './show';
+import { benchSeatSpec, type SeatSpec } from '../world/seats';
 export { TREE };
 
 type P2 = readonly [number, number];
@@ -17,10 +18,16 @@ export const PLACES: readonly Place[] = [
   { id: 'admin', name: '行政大樓', centre: [TREE.x, TREE.z], gift: [-46.4, 103.2], poles: [], arches: [[-43.6, 107, Math.PI / 2], [-41.7, 107, Math.PI / 2]], deer: [-58, 114, 0], canes: [[-45.6, 109.4], [-45.6, 104.9]],
     snow: [[-50.8, 109, .9], [-47.2, 109.4, .7], [-51.2, 105.2, .8], [-59.8, 115, .8], [-56, 113.2, .6]] },
   { id: 'library', name: '圖資大樓', centre: [-47, -59], gift: [-44.6, -59.6], poles: [[-51, -58.6], [-43, -58.6]], board: [-47, -60.4], snowman: [-49.6, -60], more: [[-43, -55], [-38, -55]], arches: [[-41, -61.4, 0]], canes: [[-42.6, -61], [-39.4, -61]], snow: [[-50.6, -60.6, .8], [-48.4, -61, .6], [-38.6, -62, .8]] },
-  { id: 'seawall', name: '海堤', centre: [-319, 475], gift: [-314, 474], poles: [[-324.6, 476.4], [-319, 477.6], [-313.4, 476.4]], snowman: [-322.6, 474.2], year: { at: [-319, 475.6], yaw: Math.PI }, more: [[-328, 479], [-322, 480.6], [-316, 480.6], [-310, 479]], deer: [-336.5, 474.4, 0],
+  { id: 'seawall', name: '海堤', centre: [-319, 475], gift: [-314, 474], poles: [[-323.8, 482.3], [-320.5, 482.5], [-316.6, 482]], snowman: [-322.6, 474.2], year: { at: [-320.5, 481.5], yaw: Math.PI }, more: [[-316.6, 482], [-311.4, 482], [-306.2, 482]], deer: [-336.5, 474.4, 0],
     canes: [[-325.6, 474.6], [-312.4, 475]], snow: [[-323.8, 473.6, .8], [-321.4, 474.8, .6], [-338.4, 475.2, .9], [-312.6, 473.4, .7]] },
 ];
 const POLE = 3.3;
+/** 跨年: two benches for two on the lawn west of the wall, turned to the fireworks. The year and the lanterns stand on
+ * the bank below the lawn, so from every seat they stay under the sky (tests/festival-show.test.ts). */
+export const SEA_BENCHES: readonly { at: P2; front: number }[] = ([[-327.1, 475.1], [-325.9, 477.3]] as const).map(at => ({ at, front: Math.atan2(LAUNCH[0].x - at[0], LAUNCH[0].z - at[1]) }));
+const BENCH = { wide: 2.1, top: .475, apart: .48 };
+export const seaSeats = (): { id: string; seat: SeatSpec }[] => SEA_BENCHES.flatMap(({ at: [x, z], front }, i) => [-1, 1].map(side => (
+  { id: `sea:${i}:${side < 0 ? 0 : 1}`, seat: { ...benchSeatSpec(x + Math.cos(front) * BENCH.apart * side, z - Math.sin(front) * BENCH.apart * side, front, { approachRadius: 1.2 }), forward: .1 } })));
 /** The year being welcomed: from July on, the next one. */
 export const festiveYear = (now: number) => { const d = taipeiDate(now); return d.month >= 7 ? d.year + 1 : d.year; };
 
@@ -83,7 +90,7 @@ export function buildTree(theme: Theme, ground: number) {
 const SEGMENTS: readonly (readonly [number, number, boolean])[] = [[0, 1.7, true], [.45, 1.3, false], [.45, .5, false], [0, .1, true], [-.45, .5, false], [-.45, 1.3, false], [0, .9, true]];
 const DIGITS = ['012345', '12', '01346', '01236', '1256', '02356', '023456', '012', '0123456', '012356'];
 
-export function buildPlace(place: Place, theme: Theme, gifts: number, year: number, ground: (x: number, z: number) => number) {
+export function buildPlace(place: Place, theme: Theme, gifts: number, year: number, ground: (x: number, z: number) => number, wishes = 0) {
   const parts = new Parts(), lamps = new Lamps(), index = PLACES.indexOf(place), xmas = theme === 'xmas';
   if (xmas) {
     const [x, z] = place.gift, y = ground(x, z), open = !!(gifts & 1 << index), color = FESTIVE_COLORS[[0, 3, 4][index]];
@@ -149,7 +156,15 @@ export function buildPlace(place: Place, theme: Theme, gifts: number, year: numb
     for (const s of [-1, 1]) parts.add(new T.BoxGeometry(.1, 2.1, .1), '#7a5238', x + s * .95, y + 1.05, z);
     parts.add(new T.BoxGeometry(1.9, 1.15, .06), '#8a6244', x, y + 1.4, z).add(new T.BoxGeometry(2.3, .1, .4), '#b3352c', x, y + 2.14, z).add(new T.BoxGeometry(2, .07, .3), '#7a2a24', x, y + 2.06, z);
     for (let i = 0; i < 12; i++) parts.add(new T.BoxGeometry(.24, .32, .02), ['#f7e7c0', '#f3cfc2', '#cfe3d6', '#d3dff0'][i % 4], x - .75 + (i % 6) * .3, y + (i < 6 ? 1.65 : 1.17), z + .045, new T.Euler(0, 0, ((i * 7) % 5 - 2) * .05));
+    // 自己寫的願望: larger, brighter cards hung by a red string in front of the others, one for each.
+    for (let i = 0; i < Math.min(wishes, 8); i++) { const cx = x - .69 + (i % 4) * .46, cy = y + (i < 4 ? 1.72 : 1.2), lean = new T.Euler(0, 0, ((i * 5) % 3 - 1) * .06); parts.add(new T.BoxGeometry(.32, .36, .02), '#fffaf0', cx, cy, z + .075, lean).add(new T.BoxGeometry(.32, .06, .022), '#d9432f', cx, cy + .15, z + .077, lean).add(new T.BoxGeometry(.02, .12, .02), '#d9432f', cx, cy + .23, z + .07); }
     lamps.add('#ffdf9a', x - .95, y + 2, z + .2, .8); lamps.add('#ffdf9a', x + .95, y + 2, z + .2, .8);
+  }
+  if (place.id === 'seawall' && !xmas) for (const { at: [x, z], front } of SEA_BENCHES) {
+    const y = ground(x, z), c = Math.cos(front), s = Math.sin(front), turn = new T.Euler(0, front, 0), box = (w: number, h: number, d: number, lx: number, ly: number, lz: number, color: string) => parts.add(new T.BoxGeometry(w, h, d), color, x + lx * c + lz * s, y + ly, z - lx * s + lz * c, turn);
+    for (const lz of [-.13, 0, .13]) box(BENCH.wide, .05, .11, 0, BENCH.top - .025, lz, '#a4713f');
+    for (const ly of [.68, .84]) box(BENCH.wide, .12, .04, 0, ly, -.25, '#a4713f');
+    for (const lx of [-.9, .9]) { box(.07, BENCH.top - .05, .36, lx, (BENCH.top - .05) / 2, 0, '#2f3640'); box(.06, .5, .05, lx, .68, -.285, '#2f3640'); }
   }
   if (place.year && !xmas) {
     const { at: [x, z], yaw } = place.year, y = ground(x, z) + .85, c = Math.cos(yaw), s = Math.sin(yaw), put = (lx: number, lz = 0): P2 => [x + lx * c + lz * s, z - lx * s + lz * c];
@@ -177,8 +192,10 @@ export function festivalObstacles(theme: Theme, ground: (x: number, z: number) =
   if (theme === 'off') return [];
   const out: Obstacle[] = [], add = (id: string, [x, z]: P2, hx: number, h: number, hz = hx, shape: Obstacle['shape'] = 'cylinder') => out.push({ id: `festival:${id}`, shape, center: [x, ground(x, z) + h / 2, z], half: [hx, h / 2, hz] });
   add('tree', [TREE.x, TREE.z], 1.95, 3);
+  if (theme === 'newyear') SEA_BENCHES.forEach(({ at: [x, z], front }, i) => { for (const [part, y, lz, h, d] of [['board', .45, 0, .05, .36], ['back', .69, -.25, .36, .08]] as const)
+    out.push({ id: `festival:seawall:bench${i}:${part}`, shape: 'box', center: [x + Math.sin(front) * lz, ground(x, z) + y, z + Math.cos(front) * lz], half: [BENCH.wide / 2, h / 2, d / 2], yaw: front }); });
   for (const p of PLACES) {
-    [...p.poles, ...p.more ?? []].forEach((at, i) => add(`${p.id}:pole${i}`, at, .08, POLE));
+    [...p.poles, ...(p.more ?? []).filter(m => !p.poles.some(q => q[0] === m[0] && q[1] === m[1]))].forEach((at, i) => add(`${p.id}:pole${i}`, at, .08, POLE));
     p.arches?.forEach(([x, z, yaw], i) => { for (const side of [-1, 1]) add(`${p.id}:arch${i}${side}`, [x + side * 1.7 * Math.cos(yaw), z - side * 1.7 * Math.sin(yaw)], .1, 2); });
     if (theme === 'xmas') { p.canes?.forEach((at, i) => add(`${p.id}:cane${i}`, at, .12, 1.5)); if (p.deer) for (const k of [-2.4, 0, 1.75]) add(`${p.id}:deer${k}`, [p.deer[0] + k * Math.cos(p.deer[2]), p.deer[1] - k * Math.sin(p.deer[2])], .6, 1.5); }
     if (p.board) add(`${p.id}:board`, p.board, 1.05, 2.2, .14, 'box');

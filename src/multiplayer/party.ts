@@ -8,6 +8,7 @@ import { PartyUI, partyDisplayName, partyErrorMessage } from './party-ui';
 import { PALETTES } from '../walk/player-look';
 import type { Avatar } from '../walk/avatar';
 import type { FestivalChange, FestivalRoom } from '../festival/festival';
+import { keepFormer, keepOverReload, takeFormer } from './former';
 import type { MapMarker } from '../walk/minimap';
 import type { MotionMode } from '../world/v12-types';
 import type { V12PresentationContext } from '../walk/v12-runtime';
@@ -109,7 +110,8 @@ export class WalkParty {
   join() {
     document.addEventListener('visibilitychange', this.visibilityChanged);
     this.visibilityChanged();
-    this.session.join(this.invite, this.profile);
+    this.stopKeeping = keepOverReload(() => this.session.identity);
+    this.session.join(this.invite, this.profile, takeFormer(this.invite.key));
   }
 
   private reconcile() {
@@ -148,9 +150,11 @@ export class WalkParty {
     // Let rAF combine profile, roster and motion updates before touching DOM.
   }
 
+  private stopKeeping?: () => void;
+
   /** 節慶: the room as the festival sees it. */
   readonly festivalRoom: FestivalRoom = (session => ({
-    get festival() { return session().festival; }, get serverNow() { return session().serverNow; }, get size() { return session().members.size + 1; },
+    get festival() { return session().festival; }, get serverNow() { return session().serverNow; }, get size() { return session().members.size + 1; }, get self() { return session().id; },
     send: op => session().sendFestival(op),
     name: id => { const m = session().members.get(id); return m && partyDisplayName(m.profile.nickname); },
   } satisfies FestivalRoom))(() => this.session);
@@ -270,7 +274,7 @@ export class WalkParty {
     if (this.disposed) return;
     this.disposed = true;
     document.removeEventListener('visibilitychange', this.visibilityChanged);
-    this.session.leave();
+    this.session.leave(); this.stopKeeping?.(); keepFormer(this.session.former);
     for (const ghost of this.ghosts.values()) ghost.dispose();
     this.ghosts.clear();
     this.group.removeFromParent();

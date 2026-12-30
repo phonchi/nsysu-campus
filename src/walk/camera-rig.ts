@@ -111,7 +111,11 @@ export class CameraRig {
   }
   seated = false;
   private seatedHeading?:number;
-  setSeated(seated:boolean,heading?:number){
+  /** Fireworks are overhead (跨年): an arm that has come down to the ground keeps looking up, not back at the player. */
+  skyView=false;
+  /** `heading` and `pitch`: a seat with a view of its own. The view eases there once; any drag takes over. */
+  setSeated(seated:boolean,heading?:number,pitch?:number){
+    if(seated&&pitch!==undefined&&!this.locked&&this.mode!=='free')this.pitchGoal=pitch;
     if(this.seated&&!seated)this.protect();
     this.seated=seated;this.seatedHeading=seated?heading:undefined;this.pickSeatedView=seated&&heading===undefined;
   }
@@ -286,7 +290,7 @@ export class CameraRig {
     cam.position.copy(this.pivot).addScaledVector(this.look, -this.arm);
     // Low steps and kerbs have no collider that stops the arm; stay above them and keep the player framed.
     const floor = f.foot.y + .5;
-    if (cam.position.y < floor) { cam.position.y = floor; cam.lookAt(this.pivot); }
+    if (cam.position.y < floor) { cam.position.y = floor; cam.lookAt(this.skyView ? this.want.copy(cam.position).add(this.look) : this.pivot); }
     else cam.lookAt(this.want.copy(this.pivot).addScaledVector(this.look, 2));
     // Solid until the camera is nearly at the body: in a small room the player would otherwise stay half dissolved.
     this.avatarOpacity = MathUtils.clamp((this.arm - .55) / .35, 0, 1);

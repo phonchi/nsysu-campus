@@ -3,7 +3,7 @@ import * as T from 'three';
 import fs from 'node:fs';
 import {loadRideAsset} from '../tools/ride-assets';
 import {addOutlines} from '../src/render/outline';
-import {characterCoverageThreshold,configureCharacterCoverage,CHARACTER_BODY_ORDER,CHARACTER_OUTLINE_ORDER} from '../src/render/character-surface';
+import {characterCoverageThreshold,configureCharacterCoverage,CHARACTER_FILL,CHARACTER_BODY_ORDER,CHARACTER_OUTLINE_ORDER} from '../src/render/character-surface';
 import {Avatar} from '../src/walk/avatar';
 import {toonMaterial} from '../src/render/toon';
 import {PostPipeline} from '../src/render/post';
@@ -30,7 +30,9 @@ it('coverage keeps only the nearest opaque surface, with identical holes through
  expect(material.transparent).toBe(false);expect(material.depthWrite).toBe(true);expect(material.depthTest).toBe(true);
  const shader={vertexShader:T.ShaderLib.toon.vertexShader,fragmentShader:T.ShaderLib.toon.fragmentShader,uniforms:{}} as Parameters<T.Material['onBeforeCompile']>[0];material.onBeforeCompile(shader,{} as T.WebGLRenderer);
  expect(shader.fragmentShader).toContain('characterCoverage(gl_FragCoord.xy)');expect(shader.fragmentShader).toContain('diffuseColor.a=1.0');expect(shader.fragmentShader).toContain('toonTint');
- const key=material.customProgramCacheKey();expect(key).toBe(oldKey+'|character-coverage-v1');configureCharacterCoverage(material);expect(material.customProgramCacheKey()).toBe(key);
+ // Night fill: before the colour is written, from the uniform the sky shares with every person.
+ expect(shader.fragmentShader.indexOf('*uCharFill)')).toBeGreaterThan(0);expect(shader.fragmentShader.indexOf('*uCharFill)')).toBeLessThan(shader.fragmentShader.indexOf('#include <opaque_fragment>'));expect(shader.uniforms.uCharFill).toBe(CHARACTER_FILL.uCharFill);
+ const key=material.customProgramCacheKey();expect(key).toBe(oldKey+'|character-coverage-v2');configureCharacterCoverage(material);expect(material.customProgramCacheKey()).toBe(key);
  let samples=0;for(let y=0;y<8;y++)for(let x=0;x<8;x++){
   const threshold=characterCoverageThreshold(x,y);let z=Infinity,surface='background';
   // Simulate intersecting pieces in adversarial draw order, using the actual material depth-write rule.

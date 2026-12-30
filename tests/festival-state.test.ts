@@ -83,4 +83,32 @@ describe('節慶 rules', () => {
     for (const bad of [{ op: 'theme' }, { op: 'gift', index: 3 }, { op: 'firework', color: 0, pattern: 'x', site: 0 }, { op: 'nope' }, 'light']) expect(F.parseOp(bad)).toBeNull();
     expect(F.parseOp({ op: 'light', x: 1 })).toEqual({ op: 'light' });
   });
+  it('cleanWish: one plain line of forty characters, without links, accounts, numbers or abuse', () => {
+    expect(F.cleanWish('  願大家\n平安\u200b　<b>喜樂</b> ')).toBe('願大家 平安 b 喜樂 /b'); expect([...F.cleanWish('海'.repeat(60))]).toHaveLength(40);
+    expect(F.cleanWish('2027/1/1 一起看煙火，GPA 4.3！🎆')).toBe('2027/1/1 一起看煙火，GPA 4.3！🎆');
+    for (const good of ['線上見 online 都好', '2026-12-31 到 2027-01-01 都在', 'GPA 4.3，考 100 分']) expect(F.cleanWish(good)).toBe(good);
+    for (const bad of ['', '   ', '\u202e\u200b', 'http://a.b', '看 www.abc', 'my-site.com', '找我 a@b', 'ＩＧ：someone', 'line id: abc', '0912-345-678', '0912–345–678', '0912/345/678', '找我 LINE ID abc', '０９１２３４５６７８', '你 去 死', 'F.u.c.k', 7, null, '字'.repeat(401)]) expect(F.cleanWish(bad), String(bad)).toBe('');
+    for (const t of ['願 "引號" & 符號', 'e\u0301\u0301\u0301\u0301 a', '👩‍👩‍👧 家人', '\ud800 半個字', `${'海'.repeat(39)} 風`]) { const once = F.cleanWish(t); expect(once).not.toBe(''); expect(F.cleanWish(once)).toBe(once); expect(F.cleanWish(JSON.parse(JSON.stringify(once)))).toBe(once); }
+  });
+  it('an own wish is stored once per person, replaced, taken down, and kept through a change of theme', () => {
+    const hang = (s: F.FestivalState, by: string, text: string, now: number, name = by) => { const r = F.applyFestival(s, { op: 'wish', index: 2, text }, { now, by, baseRev: s.rev, seed: 1, name }); if ('refused' in r) throw new Error(r.refused); return r.state; };
+    let s = hang(xmas, 'a', '看海', T0 + 1, '小<山>'); expect(s.rev).toBe(xmas.rev + 1); expect(s.wishes).toEqual([{ at: T0 + 1, by: 'a', name: '小 山', index: 2, text: '看海' }]);
+    expect(run(s, { op: 'wish', index: 1, text: '看山' }, T0 + 8000)).toEqual({ refused: 'cooldown' }); s = hang(s, 'b', '平安', T0 + 5); s = hang(s, 'a', '看山', T0 + 8001);
+    expect(s.wishes!.map(w => w.text)).toEqual(['平安', '看山']); s = ok(s, { op: 'theme', theme: 'newyear' }, T0 + 9000); expect(s.wishes).toHaveLength(2);
+    expect(run(s, { op: 'wish', index: 3 }, T0 + 9001)).toEqual({ state: s }); // drawing one stores nothing
+    expect(run(s, { op: 'wish', index: 0, remove: true }, T0 + 9001, 'c')).toEqual({ refused: 'done' }); const less = ok(s, { op: 'wish', index: 0, remove: true }, T0 + 9002, 'a'); expect(less.wishes!.map(w => w.by)).toEqual(['b']); expect(less.rev).toBe(s.rev + 1);
+    for (let i = 0; i < 10; i++) s = hang(s, `m${i}`, `第${i}張`, T0 + 10_000 + i); expect(s.wishes).toHaveLength(F.MAX_WISHES); expect(s.wishes!.at(-1)!.text).toBe('第9張');
+  });
+  it('wishes on the wire: an odd text or entry is left out and never closes the room; a state without them still reads', () => {
+    expect(F.parseOp({ op: 'wish', index: 3, text: ' 看海 ' })).toEqual({ op: 'wish', index: 3, text: '看海' }); expect(F.parseOp({ op: 'wish', index: 3, remove: true, text: 'x' })).toEqual({ op: 'wish', index: 3, remove: true });
+    for (const text of ['https://x.y', 5, null, { a: 1 }, '<>']) expect(F.parseOp({ op: 'wish', index: 3, text })).toEqual({ op: 'wish', index: 3 });
+    const good = { at: 1, by: 'a', name: 'A', index: 1, text: '看海' }, read = (wishes: unknown) => F.parseFestival({ ...xmas, wishes });
+    expect(read([good, { ...good, by: 'a b' }, { ...good, text: '@x' }, { ...good, index: 99 }, null, 'x'])!.wishes).toEqual([good]); expect(read('nonsense')!.wishes).toEqual([]); expect(F.parseFestival(xmas)).toEqual(xmas); expect(F.parseFestival(xmas)).not.toHaveProperty('wishes');
+  });
+  it('the largest room state fits into one message', async () => {
+    const { MAX_BYTES } = await import('../src/multiplayer/protocol'), id = 'f'.repeat(36), t = 1_900_000_000_000;
+    const full: F.FestivalState = { rev: 99999, theme: 'newyear', changedAt: t, themeRev: 99998, skyAt: t, sky: 'sunset', seed: 2 ** 32 - 1, litAt: t, foundAt: t, zeroAt: t, midnightAt: t, gifts: 7, ornaments: Array(16).fill({ color: 5, shape: 2 }), shots: Array(8).fill({ at: t, by: id, color: 5, pattern: 'willow', site: 2 }),
+      wishes: Array.from({ length: 8 }, () => ({ at: t, by: id, name: '海'.repeat(8), index: 9, text: '🎆'.repeat(40) })) };
+    expect(F.parseFestival(full)).toEqual(full); expect(new TextEncoder().encode(JSON.stringify(full)).length).toBeLessThan(MAX_BYTES - 2600); // room for a roster of members beside it
+  });
 });

@@ -33,6 +33,9 @@ const RETRY_DELAYS = [500, 1500, 3000, 5000, 8000, 10_000, 12_000];
 const MAX_SENDS_PER_SECOND = 8;
 type Pending = 'sync' | 'profile' | 'presence' | 'gesture';
 
+/** One member's place in a room, known to its own tab only. */
+export interface FormerMember { key: string; token: string; epoch: number; eventSeq: number }
+
 export class RoomSession {
   readonly members = new Map<string, RemoteMember>(); // remote peers only
   phase: Phase = 'offline';
@@ -67,6 +70,9 @@ export class RoomSession {
   private lastReceived = 0;
   private lastProbe = 0;
   private needsSync = false;
+  /** Who this tab was in the room it left last. Given to `join` it is the same member again, so its wish on the board
+   * is still its own. Only the token: an invitation that has run out is not renewed by it. */
+  former?: FormerMember;
   private epoch = 0;
   private eventSeq = 0;
   private sample?: Sample;
@@ -83,18 +89,22 @@ export class RoomSession {
     this.clock = clock;
   }
 
-  join(invite: Invite, profile: Profile) {
+  /** `was`: this tab's `former` membership, to come back as the same member. Without it, a new one. */
+  join(invite: Invite, profile: Profile, was?: FormerMember) {
     this.leave();
     if (!validInviteFormat(invite)) {
       this.stop('invalid-invite');
       return;
     }
     this.invite = { key: invite.key, issuedAt: invite.issuedAt };
-    this.resumeToken = createResumeToken();
+    const former = was?.key === invite.key ? was : undefined;
+    this.former = undefined;
+    this.resumeToken = former?.token ?? createResumeToken();
     this.hasJoined = false;
     this.profile = { ...profile };
-    this.epoch = 0;
-    this.eventSeq = 0;
+    // Later than anything the relay may still hold from before a reload.
+    this.epoch = former ? former.epoch + 1 : 0;
+    this.eventSeq = former?.eventSeq ?? 0;
     this.sample = undefined;
     this.transit = undefined;
     this.dirtyPose = false;
@@ -157,7 +167,13 @@ export class RoomSession {
     this.events.changed?.();
   }
 
+  /** This member, for the next page of the same tab. */
+  get identity(): FormerMember | undefined {
+    return this.invite && this.resumeToken && this.hasJoined ? { key: this.invite.key, token: this.resumeToken, epoch: this.epoch, eventSeq: this.eventSeq } : undefined;
+  }
+
   private stop(error?: string) {
+    if (!error || error === 'disconnected') this.former = this.identity ?? this.former;
     this.cancelTimer?.();
     this.cancelTimer = undefined;
     this.invite = undefined;

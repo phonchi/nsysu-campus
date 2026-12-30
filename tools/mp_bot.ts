@@ -422,6 +422,8 @@ async function runFestival(invite: Invite) {
     const clocks = [a, b, c].map(p => p.session.serverNow!), spreadMs = Math.round(Math.max(...clocks) - Math.min(...clocks));
     if (spreadMs > 250) throw new Error(`Clocks disagree by ${spreadMs} ms`);
     b.session.sendFestival({ op: 'theme', theme: 'newyear' }); await same([a, b, c], 'newyear', s => s.theme === 'newyear');
+    b.session.sendFestival({ op: 'wish', index: 1, text: '大家新年快樂' }); await same([a, b, c], 'own wish hung', s => s.wishes?.length === 1 && s.wishes[0].text === '大家新年快樂');
+    b.session.sendFestival({ op: 'wish', index: 1, remove: true }); await same([a, b, c], 'own wish taken down', s => !s.wishes?.length);
     c.session.sendFestival({ op: 'countdown', when: 'now' }); await same([a, b, c], 'countdown', s => s.zeroAt !== undefined);
     const lead = a.session.festival!.zeroAt! - a.session.serverNow!; if (lead < 11_000 || lead > 13_500) throw new Error(`Zero is ${lead} ms ahead`);
     a.session.sendFestival({ op: 'theme', theme: 'off' }); await until(() => refusals.at(-1) === '1:busy', 'no switch during the countdown');
