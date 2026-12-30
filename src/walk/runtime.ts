@@ -2379,7 +2379,7 @@ export async function openWalkthrough(opts: WalkOptions = {}) {
     }
     animateDoors(world.doors, physics.position, dt);
     physics.setCameraObstacles(doorCameraObstacles(world.doors,physics.position));
-    if(routesValidated)npcs?.update(dt, physics.position,eventPaused());
+    if(routesValidated)npcs?.update(dt, physics.position,eventPaused(),party?.footprints());
     physics.setActors([...(npcs?.bodies(physics.position) ?? []),...encounterScene.bodies(),...(spotField?.bodies() ?? []),...qaRing]);
     tufts?.update(physics.position);
     chase.update(dt, physics.position);

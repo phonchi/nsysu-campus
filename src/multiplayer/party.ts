@@ -161,6 +161,11 @@ export class WalkParty {
     return false;
   }
 
+  /** Where the teammates in sight stand, sit or ride: people on campus walk round them. */
+  footprints(): Vector3[] {
+    return [...this.ghosts].filter(([id, g]) => g.root.visible && ['walk', 'bike'].includes(this.session.members.get(id)?.sample?.mode ?? '')).map(([, g]) => g.root.position);
+  }
+
   /** v22 節慶: the teammates in sight. */
   *heads() { for (const [id, ghost] of this.ghosts) { const bone = ghost.head; if (bone) yield { id, name: this.festivalRoom.name(id) ?? '同行的朋友', bone }; } }
 
