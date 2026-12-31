@@ -4,13 +4,14 @@ import './festival.css';
 import type { Tier } from '../render/quality';
 import type { Obstacle } from '../walk/obstacles';
 import { applyFestival, emptyFestival, festivalSky, newYearMidnight, runningShow, season, SHOT_COOLDOWN_MS, SNOWBALL_COOLDOWN_MS, SHOW_MS, DUSK_MS, PARTY_MS, PATTERNS, taipeiDate,
-  cleanWish, WISH_PICTURES, type Wish, type FestivalOp, type FestivalSky, type FestivalState, type Pattern, type Refusal, type Theme } from './state';
+  cleanWish, WISH_COUNT, type Wish, type FestivalOp, type FestivalSky, type FestivalState, type Pattern, type Refusal, type Theme } from './state';
 import { CONFETTI, FOUNTAIN, jointWith, JOINT_MS, LAUNCH, RISE_S, shellsAt, SPLAT, type Shell } from './show';
 import { Costume, type Head } from './costume';
 import { COLOR_NAMES, FESTIVE_COLORS, Fireworks, pointScale, Snow } from './effects';
 import { safe } from '../walk/hud';
 import { Watch } from './watch';
 import { WishCard, type WishView } from './wish-card';
+import { lookOf, LOOKS, type Look } from './wish-looks';
 import { buildOrnaments, buildPlace, buildTree, festivalObstacles, festiveYear, GIFT_PLACES, PLACES, setOrnaments, TREE, type Place } from './scenery';
 
 export interface FestivalChange { state: FestivalState; by?: string; op?: FestivalOp; refused?: Refusal }
@@ -50,7 +51,6 @@ export interface FestivalAction { id: string; label: string; priority: number; p
 const TITLE: Record<Theme, string> = { off: '', xmas: '聖誕節', newyear: '跨年' };
 const PATTERN_NAMES: Record<Pattern, string> = { peony: '圓形', star: '星形', heart: '愛心', willow: '柳葉' };
 const REFUSED: Record<Refusal, string | undefined> = { stale: '同行的朋友剛換了主題，已更新成最新的狀態。', cooldown: '稍等幾秒再試一次。', busy: '倒數或煙火進行中，結束後再試。', theme: '目前的主題沒有這個活動。', date: '「對齊台北午夜」只在 12 月 31 日開放。', done: undefined };
-export const WISHES = ['願你在西灣找到能一起看夕陽的朋友。', '願新學期的每一間教室都找得到，每一堂課都趕得上。', '願你的報告準時交出，靈感比海風先到。', '願迷路時總有人陪你走一段。', '願你選到喜歡的課，也遇見喜歡的自己。', '願忙碌的日子裡，仍記得抬頭看海。', '願期末平安，願宿舍的熱水剛剛好。', '願你勇敢問出第一個問題，也收到溫暖的回答。', '願你把陌生的校園，走成熟悉的家。', '願山與海都站在你這邊。'] as const;
 const CALM_KEY = 'nsysu-festival-calm-v1', ASK_KEY = 'nsysu-festival-asked-v1', WISH_KEY = 'nsysu-festival-wish-v1';
 const read = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
 const write = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* private mode: for this visit only */ } };
@@ -88,10 +88,10 @@ export class Festival {
     this.unwatch = Object.assign(document.createElement('button'), { className: 'walk-button fest-unwatch', type: 'button', hidden: true, innerHTML: '顯示介面<kbd>Esc</kbd>' });
     this.panel = Object.assign(document.createElement('div'), { className: 'fest-panel', hidden: true }); this.panel.setAttribute('role', 'region'); this.panel.setAttribute('aria-label', '節慶');
     p.host.append(this.count, this.chip, this.unwatch, this.panel);
-    try { const w = JSON.parse(read(WISH_KEY) ?? 'null') as Partial<Wish> | null, text = cleanWish(w?.text); if (w && text && Number.isInteger(w.index)) this.own = [{ at: 0, by: 'me', name: '', index: Math.abs(w.index!) % WISH_PICTURES, text }]; } catch { /* nothing kept */ }
+    try { const w = JSON.parse(read(WISH_KEY) ?? 'null') as Partial<Wish> | null, text = cleanWish(w?.text); if (w && text && Number.isInteger(w.index)) this.own = [{ at: 0, by: 'me', name: '', index: Math.abs(w.index!) % WISH_COUNT, text }]; } catch { /* nothing kept */ }
     this.state = { ...this.state, wishes: this.own };
     this.card = new WishCard({
-      host: p.host, calm: () => this.calm, cue: id => p.cue(id), shared: () => !!this.room, draw: () => this.drawWish(), list: () => this.wishes(),
+      host: p.host, calm: () => this.calm, cue: id => p.cue(id), shared: () => !!this.room, look: () => this.look, year: () => festiveYear(this.now), draw: () => this.drawWish(), list: () => this.wishes(),
       hang: (text, index) => { this.hanging = performance.now() + 8000; this.request({ op: 'wish', index, text }); }, remove: () => { this.hanging = performance.now() + 8000; this.request({ op: 'wish', index: 0, remove: true }); },
     });
     this.chip.addEventListener('click', () => { this.quick(); this.chip.blur(); });
@@ -150,9 +150,11 @@ export class Festival {
 
   // ---- 許願 -------------------------------------------------------------------------------------------------------
   private mine(by?: string) { return by === undefined || by === (this.room ? this.room.self : 'me'); }
-  private viewOf(w: Wish): WishView { const mine = this.mine(w.by); return { by: w.by, who: mine ? w.name || '我' : this.room?.name(w.by) ?? (w.name || '同行的朋友'), mine, written: true, text: w.text, index: w.index }; }
+  /** Of the festival that is on; the board is there only while one is. */
+  private get look(): Look { return this.state.theme === 'xmas' ? 'xmas' : 'newyear'; }
+  private viewOf(w: Wish): WishView { const mine = this.mine(w.by); return { by: w.by, who: mine ? w.name || '我' : this.room?.name(w.by) ?? (w.name || '同行的朋友'), mine, written: true, text: w.text, index: w.index, look: lookOf(w.index, this.look) }; }
   private wishes() { return [...this.state.wishes ?? []].reverse().map(w => this.viewOf(w)); }
-  private drawWish() { this.wish = (this.wish + 1 + Math.floor(Math.random() * (WISHES.length - 1))) % WISHES.length; this.request({ op: 'wish', index: this.wish }); }
+  private drawWish() { this.wish = (this.wish + 1 + Math.floor(Math.random() * (WISH_COUNT - 1))) % WISH_COUNT; this.request({ op: 'wish', index: this.wish }); }
   private wished(op: Extract<FestivalOp, { op: 'wish' }>, by: string | undefined, who: string) {
     const mine = this.mine(by), waiting = mine && performance.now() < this.hanging;
     if (mine && (op.text || op.remove)) {
@@ -163,7 +165,7 @@ export class Festival {
     }
     if (op.remove) return;
     if (waiting) { this.hanging = 0; if (!this.card.warn('伺服器還在更新，朋友暫時看不到內容，稍後再掛一次。')) this.p.say('伺服器還在更新，稍後再試一次。', 4000); return; }
-    const view: WishView = op.text ? { by, who, mine, written: true, text: op.text, index: op.index } : { who, mine, written: false, text: WISHES[op.index], index: op.index };
+    const view: WishView = op.text ? { by, who, mine, written: true, text: op.text, index: op.index, look: lookOf(op.index, this.look) } : { who, mine, written: false, text: LOOKS[this.look].wishes[op.index], index: LOOKS[this.look].art[op.index], look: this.look };
     if (mine) this.card.show(view); else if (!this.skyLocked) this.card.announce(view);
   }
   get wishOpen() { return this.card.open; }
@@ -328,7 +330,7 @@ export class Festival {
       if (this.state.foundAt !== undefined && this.now > this.state.foundAt + PARTY_MS) add('hide', '再藏一次三個禮物盒', at, () => this.request({ op: 'hide' }), 60);
       GIFT_PLACES.forEach((p, i) => { if (!(this.state.gifts & 1 << i)) add(`gift${i}`, `打開禮物盒・${p.name}`, near(...p.gift, 2), () => this.request({ op: 'gift', index: i }), 78); });
     } else if (!runningShow(this.state, this.now)) { const y = PLACES[2].year!.at; add('count', '開始跨年倒數', near(...y, 4.5), () => this.request({ op: 'countdown', when: 'now' })); }
-    const board = PLACES[1].board!; add('wish', '抽一張新生許願牌', near(...board, 2.2), () => this.drawWish()); add('own', '寫下我的願望', near(...board, 2.2), () => this.card.write(), 64); add('board', `看大家的願望（${this.state.wishes?.length ?? 0}）`, near(...board, 2.2), () => this.card.all(), 63);
+    const board = PLACES[1].board!; add('wish', LOOKS[this.look].drawAction, near(...board, 2.2), () => this.drawWish()); add('own', `寫下${LOOKS[this.look].title}`, near(...board, 2.2), () => this.card.write(), 64); add('board', `看大家的願望（${this.state.wishes?.length ?? 0}）`, near(...board, 2.2), () => this.card.all(), 63);
     return out;
   }
   private hang() { this.request({ op: 'ornament', color: (this.p.palette() + this.state.ornaments.length) % COLOR_NAMES.length, shape: this.state.ornaments.length % 3 }); }
@@ -365,7 +367,7 @@ export class Festival {
     pane.innerHTML = `<h3>節慶主題</h3><p class="walk-menu-note">${this.room ? '同行時全房同步，誰都能切換或觸發。' : '一個人也能玩；同行時會全房同步。'}布景與煙火為示意。</p>
 <div class="fest-row">${b('theme:xmas', '聖誕節', s.theme === 'xmas', off)}${b('theme:newyear', '跨年', s.theme === 'newyear', off)}${b('theme:off', '關閉', s.theme === 'off', off)}</div>
 ${s.theme === 'off' ? '' : `<h3>時段</h3><div class="fest-row">${(['day', 'sunset', 'night'] as const).map(k => b(`sky:${k}`, { day: '白天', sunset: '夕陽', night: '夜晚' }[k], s.sky === k, off)).join('')}</div>`}
-${s.theme === 'xmas' ? `<h3>聖誕活動</h3><ul class="fest-list"><li>${s.litAt === undefined ? '到行政大樓前的中庭點亮聖誕樹。' : '聖誕樹已點亮。'}</li><li>靠近聖誕樹掛上吊飾，目前 ${s.ornaments.length} 個。</li><li>找到三個禮物盒，已打開 ${bits(s.gifts)}／3：行政大樓、圖資大樓、海堤。</li><li>到圖資大樓旁抽一張新生許願牌，或寫下自己的願望掛上去，同行的朋友也看得到。</li><li>按 X 或畫面右側「丟雪球」打雪仗，已打中 ${this.hits} 次。</li></ul>${GIFT_PLACES.map((p, i) => s.gifts & 1 << i ? `<p class="walk-menu-note">校園小卡・${safe(this.p.fact(p.id) ?? p.name)}</p>` : '').join('')}<div class="fest-row">${b('go:0', '帶我去聖誕樹')}${b('go:1', '帶我去許願牌')}${b('go:2', '帶我去海堤')}</div>` : ''}
+${s.theme === 'xmas' ? `<h3>聖誕活動</h3><ul class="fest-list"><li>${s.litAt === undefined ? '到行政大樓前的中庭點亮聖誕樹。' : '聖誕樹已點亮。'}</li><li>靠近聖誕樹掛上吊飾，目前 ${s.ornaments.length} 個。</li><li>找到三個禮物盒，已打開 ${bits(s.gifts)}／3：行政大樓、圖資大樓、海堤。</li><li>到圖資大樓旁抽一張聖誕祝福卡，或寫下想對朋友說的話掛上去，同行的朋友也看得到。</li><li>按 X 或畫面右側「丟雪球」打雪仗，已打中 ${this.hits} 次。</li></ul>${GIFT_PLACES.map((p, i) => s.gifts & 1 << i ? `<p class="walk-menu-note">校園小卡・${safe(this.p.fact(p.id) ?? p.name)}</p>` : '').join('')}<div class="fest-row">${b('go:0', '帶我去聖誕樹')}${b('go:1', '帶我去許願牌')}${b('go:2', '帶我去海堤')}</div>` : ''}
 ${s.theme === 'newyear' ? `<h3>倒數</h3><div class="fest-row">${b('countdown:now', '現在倒數（排練）', undefined, off)}${newYearMidnight(now) === undefined ? '' : b('countdown:midnight', s.midnightAt ? '已對齊台北午夜' : '對齊台北午夜', undefined, s.midnightAt ? ' disabled' : off)}</div><p class="walk-menu-note">倒數 10 秒後，海上會放約 ${Math.round(SHOW_MS / 1000)} 秒煙火；期間全房固定在夜晚，並自動收起你的介面，按 Esc 可以叫回來。</p>
 <h3>放自己的煙火</h3><div class="fest-row">${b('fire', '放煙火')}${b('watch', '收起介面看煙火')}</div><div class="fest-row" role="group" aria-label="顏色">${FESTIVE_COLORS.map((c, i) => b(`color:${i}`, `<i style="background:${c}"></i>${COLOR_NAMES[i]}`, this.color === i)).join('')}</div><div class="fest-row" role="group" aria-label="圖案">${PATTERNS.map(k => b(`pattern:${k}`, PATTERN_NAMES[k], this.pattern === k)).join('')}</div><div class="fest-row" role="group" aria-label="施放地點">${LAUNCH.map((l, i) => b(`site:${i}`, l.name, this.site === i)).join('')}</div>
 <p class="walk-menu-note">按 X 或畫面上的「放煙火」每 3 秒可放一發，同行的朋友都看得到。朋友放完 5 秒內跟著放同一款，會變成更大的合體煙火。</p><h3>觀賞地點</h3><div class="fest-row">${b('go:4', '帶我去海堤')}${b('go:3', '帶我去沙灘')}${b('go:1', '帶我去許願牌')}</div>` : ''}
